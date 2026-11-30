@@ -140,11 +140,12 @@ final class SeekPreviewControllerTests: XCTestCase {
         preview.request(at: 0)
         try await waitUntil { await decoder.times.count == 1 }
         await decoder.fail()
-        // Retry once the failure has propagated; no scheduling assumptions.
-        try await waitUntil {
-            preview.request(at: 0)
-            return await decoder.times.count == 2
-        }
+        try await waitUntil { preview.lastError != nil }
+        let failedAttempts = await decoder.times
+        XCTAssertEqual(failedAttempts, [0]) // A failed target must not auto-retry.
+
+        preview.request(at: 0)
+        try await waitUntil { await decoder.times.count == 2 }
         await decoder.finish("retry")
         try await waitUntil { preview.imageData != nil }
         preview.unload()
