@@ -22,6 +22,7 @@ public final class SeekPreviewController {
     private var cache: [Int: Data] = [:]
     private var recency: [Int] = []
     private var desiredTime: Int?
+    private var requestGeneration = 0
     private var activeTask: Task<Void, Never>?
     private var activeToken: UUID?
 
@@ -56,6 +57,7 @@ public final class SeekPreviewController {
         guard time.isFinite, time >= 0, time < Double(Int.max), sourceURL != nil else { return }
         let bucket = Int(time.rounded(.down))
         desiredTime = bucket
+        requestGeneration += 1
         guard decoder != nil else { return }
         lastError = nil
         if let data = cache[bucket] {
@@ -92,17 +94,18 @@ public final class SeekPreviewController {
         let token = UUID()
         let revision = sourceRevision
         activeToken = token
+        let requestVersion = requestGeneration
         activeTask = Task { [weak self] in
             do {
                 let data = try await decoder(Double(bucket))
-                self?.finish(token: token, revision: revision, bucket: bucket, data: data, error: nil)
+                self?.finish(token: token, revision: revision, bucket: bucket, requestVersion: requestVersion, data: data, error: nil)
             } catch {
-                self?.finish(token: token, revision: revision, bucket: bucket, data: nil, error: error)
+                self?.finish(token: token, revision: revision, bucket: bucket, requestVersion: requestVersion, data: nil, error: error)
             }
         }
     }
 
-    private func finish(token: UUID, revision: Int, bucket: Int, data: Data?, error: Error?) {
+    private func finish(token: UUID, revision: Int, bucket: Int, requestVersion: Int, data: Data?, error: Error?) {
         guard activeToken == token else { return }
         activeToken = nil
         activeTask = nil
@@ -115,7 +118,10 @@ public final class SeekPreviewController {
             }
         } else if revision == sourceRevision, let error {
             onDiagnostic?(false, "Seek preview failed at \(bucket)s: \(error.localizedDescription)")
-            if desiredTime == bucket { lastError = error.localizedDescription }
+            if desiredTime == bucket {
+                lastError = error.localizedDescription
+                if requestGeneration == requestVersion { desiredTime = nil }
+            }
         }
         if let pending = desiredTime, cache[pending] == nil {
             start(pending)
