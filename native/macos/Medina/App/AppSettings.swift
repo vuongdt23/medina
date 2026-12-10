@@ -166,6 +166,7 @@ struct AppSettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .font(Theme.body(13))
         .scrollContentBackground(.hidden)
         .background(Theme.canvas(scheme))
         .tint(Theme.accentColor(scheme))

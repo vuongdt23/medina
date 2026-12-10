@@ -108,7 +108,7 @@ struct CourseCover: View {
                     Circle().fill(progress.completedCount >= progress.totalCount ? Theme.doneColor(scheme) : Theme.accentColor(scheme))
                         .frame(width: 5, height: 5)
                     Text(courseProgressLabel(progress))
-                        .font(.system(size: 11, weight: .medium))
+                        .font(Theme.body(11, .medium))
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                     Text("\(progress.completedCount)/\(progress.totalCount)")
@@ -120,7 +120,7 @@ struct CourseCover: View {
             }
         } else {
             Text(progress?.totalCount == 0 && progress?.startedCount != nil ? "No lessons" : "Progress unavailable")
-                .font(.system(size: 11))
+                .font(Theme.body(11))
                 .foregroundStyle(.secondary)
         }
     }

@@ -30,6 +30,7 @@ struct LibraryHome: View {
             pageBody
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .font(Theme.body(13))
         .background(Theme.canvas(scheme))
         .task(id: model.courseSearch) {
             await model.performLibrarySearch(model.courseSearch)
@@ -103,11 +104,11 @@ struct LibraryHome: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Can’t reach your Medina server")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(Theme.body(12.5, .semibold))
                 Text(model.courses.isEmpty
                      ? "No saved library information is available yet. Connect to browse courses."
                      : "Showing saved library information. Playback requires the server.")
-                    .font(.system(size: 11.5))
+                    .font(Theme.body(11.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
@@ -120,6 +121,7 @@ struct LibraryHome: View {
                     Task { await model.connect() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 13))
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -204,7 +206,7 @@ struct LibraryHome: View {
                     .frame(width: 7, height: 7)
                     .accessibilityHidden(true)
                 Text(model.status?.state == "scanning" ? "Scanning" : (isConnected ? "Connected" : "Offline"))
-                    .font(.system(size: 12, weight: .medium))
+                    .font(Theme.body(12, .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
@@ -234,7 +236,7 @@ struct LibraryHome: View {
                 .foregroundStyle(.secondary)
             TextField("Search courses, lessons, sections, and resources", text: $model.courseSearch)
                 .textFieldStyle(.plain)
-                .font(.system(size: 13.5))
+                .font(Theme.body(13.5))
                 .focused($searchFocused)
                 .onSubmit {
                     if let first = model.searchResults.first {
@@ -250,7 +252,9 @@ struct LibraryHome: View {
                     model.courseSearch = ""
                     searchFocused = true
                 } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear library search")
@@ -330,7 +334,7 @@ struct LibraryHome: View {
                 Spacer()
                 if let recentMessage = model.recentMessage {
                     Text(recentMessage)
-                        .font(.system(size: 11.5))
+                        .font(Theme.body(11.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                         .multilineTextAlignment(.trailing)
@@ -409,7 +413,7 @@ struct LibraryHome: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 11, weight: .medium))
+                .font(Theme.body(11, .medium))
                 .foregroundStyle(Theme.accentText(scheme))
                 .padding(.top, 1)
                 .accessibilityHint(showsAllRecentItems ? "Collapse the recent lesson list" : "Expand the recent lesson list")
@@ -507,8 +511,8 @@ struct LibraryHome: View {
 
             Spacer(minLength: 4)
             Picker("Catalog layout", selection: $usesListLayout) {
-                Image(systemName: "square.grid.2x2").tag(false)
-                Image(systemName: "list.bullet").tag(true)
+                Image(systemName: "square.grid.2x2").font(.system(size: 12)).tag(false)
+                Image(systemName: "list.bullet").font(.system(size: 12)).tag(true)
             }
             .labelsHidden()
             .pickerStyle(.segmented)
@@ -530,7 +534,7 @@ struct LibraryHome: View {
             Spacer()
             if let subtitle, !subtitle.isEmpty {
                 Text(subtitle)
-                    .font(.system(size: 11.5))
+                    .font(Theme.body(11.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                     .multilineTextAlignment(.trailing)
@@ -671,7 +675,7 @@ private struct CourseListRow: View {
                     }
                     HStack(spacing: 9) {
                         Text(courseProgressLabel(course.progress))
-                            .font(.system(size: 11.5))
+                            .font(Theme.body(11.5))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         if let progress = course.progress, progress.startedCount != nil, progress.totalCount > 0 {
@@ -686,7 +690,7 @@ private struct CourseListRow: View {
                 }
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
             }
@@ -765,12 +769,17 @@ private struct ResumeLessonSpotlight: View {
                             .monospacedDigit()
                             .lineLimit(1)
                         Spacer(minLength: 5)
-                        Label("Resume lesson", systemImage: "arrow.right")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Theme.actionLabel)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(Theme.accentColor(scheme), in: Capsule())
+                        Label {
+                            Text("Resume lesson")
+                                .font(Theme.body(11, .semibold))
+                        } icon: {
+                            Image(systemName: "arrow.right")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .foregroundStyle(Theme.actionLabel)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(Theme.accentColor(scheme), in: Capsule())
                     }
                 }
                 .padding(.horizontal, 16)
@@ -827,7 +836,7 @@ private struct RecentLessonRow: View {
                         .font(.system(size: 11.5, weight: .semibold))
                         .lineLimit(1)
                     Text(item.coursePath)
-                        .font(.system(size: 10))
+                        .font(Theme.body(10))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     if item.durationSeconds > 0 {
@@ -930,15 +939,15 @@ private struct SearchResultRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 7) {
                         Text(result.type.capitalized)
-                            .font(.system(size: 9.5, weight: .bold))
+                            .font(Theme.body(9.5, .bold))
                             .foregroundStyle(Theme.accentText(scheme))
                             .textCase(.uppercase)
                         highlightedTitle
-                            .font(.system(size: 13.5, weight: .semibold))
+                            .font(Theme.body(13.5, .semibold))
                             .lineLimit(1)
                     }
                     Text(result.coursePath)
-                        .font(.system(size: 11.5))
+                        .font(Theme.body(11.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }

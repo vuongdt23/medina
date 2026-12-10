@@ -124,6 +124,7 @@ struct CourseOutline: View {
             progressFooter
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .font(Theme.body(13))
         .background(Theme.canvas(scheme))
         .transaction { if reduceMotion { $0.disablesAnimations = true } }
         .onAppear { seedExpansionIfNeeded() }
@@ -163,6 +164,7 @@ struct CourseOutline: View {
                 Spacer()
                 Button { jumpRequest += 1 } label: {
                     Image(systemName: "scope")
+                        .font(.system(size: 13))
                         .frame(width: 32, height: 32)
                         .contentShape(Rectangle())
                 }
@@ -174,6 +176,7 @@ struct CourseOutline: View {
                     Toggle("Compact lesson rows", isOn: $compactRows)
                 } label: {
                     Image(systemName: "line.3.horizontal.decrease")
+                        .font(.system(size: 13))
                         .frame(width: 32, height: 32)
                         .contentShape(Rectangle())
                 }
@@ -189,15 +192,18 @@ struct CourseOutline: View {
                 }
             }
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Theme.accentText(scheme))
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.accentText(scheme))
                 TextField("Search lessons or sections", text: $search)
                     .focused($searchFocused)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13))
+                    .font(Theme.body(13))
                     .accessibilityLabel("Search lessons or sections")
                 if !search.isEmpty {
                     Button { search = "" } label: {
                         Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
                             .frame(width: 28, height: 28)
                             .contentShape(Rectangle())
                     }
@@ -222,11 +228,11 @@ struct CourseOutline: View {
         let results = LessonSearch.results(in: tree, query: search)
         if results.isEmpty {
             Text("No matching lessons")
-                .font(.system(size: 13)).foregroundStyle(.secondary)
+                .font(Theme.body(13)).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity).padding(.vertical, 24)
         } else {
             Text("\(results.count) matching lesson\(results.count == 1 ? "" : "s")")
-                .font(.system(size: 11, weight: .medium))
+                .font(Theme.body(11, .medium))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
                 .accessibilityLabel("\(results.count) matching lessons")
@@ -235,7 +241,7 @@ struct CourseOutline: View {
             VStack(alignment: .leading, spacing: 2) {
                 if !result.sectionPath.isEmpty {
                     Text(result.sectionPath)
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                        .font(Theme.body(12)).foregroundStyle(.secondary)
                         .lineLimit(2).padding(.horizontal, 9)
                 }
                 LessonRow(lesson: result.lesson,
@@ -385,8 +391,13 @@ struct CourseOutline: View {
                     }
                     Spacer()
                     Button { model.playLesson(target) } label: {
-                        Label(started ? "Resume" : "Play", systemImage: "play.fill")
-                            .font(.system(size: 12, weight: .semibold))
+                        Label {
+                            Text(started ? "Resume" : "Play")
+                                .font(Theme.body(12, .semibold))
+                        } icon: {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(Theme.accentColor(scheme))
@@ -508,7 +519,7 @@ struct SectionBlock: View {
                             }
                             Text("\(group.completed)/\(group.total)").monospacedDigit()
                         }
-                        .font(.system(size: 11, weight: .medium))
+                        .font(Theme.label(9))
                         .foregroundStyle(group.isComplete ? Theme.doneText(scheme) : .secondary)
                     }
                     Text(group.section.title)
@@ -566,7 +577,7 @@ struct LessonRow: View {
                 HStack(spacing: 10) {
                     statusGlyph.frame(width: 18)
                     Text(lesson.title)
-                        .font(.system(size: 14, weight: isPlaying ? .semibold : .regular))
+                        .font(Theme.body(14, isPlaying ? .semibold : .regular))
                         .foregroundStyle(.primary)
                         .lineLimit(compactRows ? 1 : 2)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -674,7 +685,7 @@ struct ResourceDisclosure: View {
                 HStack(spacing: 8) {
                     DisclosureChevron(isOpen: isExpanded)
                     Image(systemName: "folder").font(.system(size: 13)).foregroundStyle(.secondary).frame(width: 16)
-                    Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                    Text(title).font(Theme.body(13, .medium)).foregroundStyle(.secondary)
                     Spacer(minLength: 6)
                     Text("\(fileCount) file\(fileCount == 1 ? "" : "s")")
                         .font(.system(size: 12)).monospacedDigit()
@@ -736,7 +747,7 @@ struct ResourceFolderRow: View {
                         DisclosureChevron(isOpen: isOpen, size: 9)
                         Image(systemName: isOpen ? "folder.fill" : "folder")
                             .font(.system(size: 12)).foregroundStyle(Theme.accentText(scheme)).frame(width: 16)
-                        Text(node.title).font(.system(size: 13)).foregroundStyle(.primary).lineLimit(2)
+                        Text(node.title).font(Theme.body(13)).foregroundStyle(.primary).lineLimit(2)
                         Spacer(minLength: 6)
                         Text("\(fileCount)")
                             .font(.system(size: 10, design: .monospaced)).foregroundStyle(.tertiary)
@@ -789,7 +800,7 @@ struct ResourceFileRow: View {
                     Color.clear.frame(width: CGFloat(depth) * 14)
                     FileTypeIcon(fileExtension: node.fileExtension, name: node.originalName ?? node.title)
                     Text(node.title)
-                        .font(.system(size: 13))
+                        .font(Theme.body(13))
                         .foregroundStyle(.primary)
                         .lineLimit(2)
                     Spacer(minLength: 6)
@@ -818,7 +829,7 @@ struct ResourceFileRow: View {
                         .frame(width: 30, height: 30)
                 } else {
                     Image(systemName: "arrow.down.to.line")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 12))
                         .frame(width: 30, height: 30)
                         .contentShape(Rectangle())
                 }

@@ -14,7 +14,13 @@ targets:
     platform: macOS
     sources:
       - path: Medina/App
+        excludes:
+          - Resources/Fonts
+          - Resources/Fonts/**
       - path: Medina/App/Resources/highlight
+        type: folder
+        buildPhase: resources
+      - path: Medina/App/Resources/Fonts
         type: folder
         buildPhase: resources
     dependencies:

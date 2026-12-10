@@ -36,9 +36,9 @@ struct CourseFocus: View {
                     VStack(spacing: 12) {
                         ProgressView()
                         Text("Loading \(model.courses.first(where: { $0.id == loadingID }).map { CourseName.clean($0.title) } ?? "course")…")
-                            .font(.system(size: 14, weight: .medium))
+                            .font(Theme.body(14, .medium))
                         Text("Preparing the course outline")
-                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                            .font(Theme.body(12)).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityElement(children: .combine)
@@ -56,6 +56,7 @@ struct CourseFocus: View {
             }
         }
         .background(Theme.canvas(scheme))
+        .font(Theme.body(13))
         .preferredColorScheme(focusMode && layout != .compact ? .dark : nil)
         .onChange(of: model.itemSelectionRevision) { _, _ in compactContentOpen = false }
         .onReceive(ticker) { _ in model.reportPlaybackProgress() }
@@ -65,11 +66,15 @@ struct CourseFocus: View {
     private var topBar: some View {
         HStack(spacing: 10) {
             Button { model.backToLibrary() } label: {
-                Label("Library", systemImage: "chevron.left")
-                    .labelStyle(.titleAndIcon)
-                    .font(.system(size: 12, weight: .medium))
-                    .frame(minWidth: 32, minHeight: 34)
-                    .contentShape(Rectangle())
+                Label {
+                    Text("Library").font(Theme.body(12, .medium))
+                } icon: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .labelStyle(.titleAndIcon)
+                .frame(minWidth: 32, minHeight: 34)
+                .contentShape(Rectangle())
             }
             .keyboardShortcut("[", modifiers: .command)
             .help("Back to Library (⌘[)")
@@ -91,6 +96,7 @@ struct CourseFocus: View {
                model.selectedItemID != playing.id {
                 Button { model.selectItem(id: playing.id) } label: {
                     Image(systemName: "play.rectangle")
+                        .font(.system(size: 14))
                         .frame(width: 34, height: 34)
                         .contentShape(Rectangle())
                 }
@@ -104,6 +110,7 @@ struct CourseFocus: View {
                 focusSearchRequest += 1
             } label: {
                 Image(systemName: "magnifyingglass")
+                    .font(.system(size: 13))
                     .frame(width: 34, height: 34)
                     .contentShape(Rectangle())
             }
@@ -113,6 +120,7 @@ struct CourseFocus: View {
 
             SettingsLink {
                 Image(systemName: "gearshape")
+                    .font(.system(size: 13))
                     .frame(width: 34, height: 34)
                     .contentShape(Rectangle())
             }
@@ -124,6 +132,7 @@ struct CourseFocus: View {
                 else { focusMode.toggle() }
             } label: {
                 Image(systemName: sidebarVisible ? "sidebar.left" : "sidebar.right")
+                    .font(.system(size: 13))
                     .frame(width: 34, height: 34)
                     .contentShape(Rectangle())
             }
@@ -135,7 +144,6 @@ struct CourseFocus: View {
                                 : (focusMode ? "Focus mode" : "Sidebar visible"))
         }
         .buttonStyle(.borderless)
-        .font(.system(size: 13, weight: .medium))
         .tint(Theme.accentColor(scheme))
         .padding(.horizontal, 12)
         .frame(height: 52)

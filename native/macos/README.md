@@ -11,6 +11,9 @@ enabled.
 
 The native app requires Xcode 26.4 / Swift 6.3 or newer. `pkg-config mpv` must
 resolve in the build environment. Swift language mode remains Swift 6.
+Supporting UI text uses the bundled Inter typeface under its SIL Open Font
+License; editorial headings retain the system serif and field labels use a
+monospaced face. The font binary and license are kept together in app resources.
 
 The native macOS course workspace adapts to **window space in logical points**,
 not display resolution. The app supports windows down to 480 × 360 pt.

@@ -43,7 +43,7 @@ struct PlaybackPanel: View {
                         VStack(spacing: 10) {
                             ProgressView().controlSize(.regular).tint(.white)
                             Text("Opening lesson…")
-                                .font(.system(size: 12, weight: .medium))
+                                .font(Theme.body(12, .medium))
                                 .foregroundStyle(.white.opacity(0.85))
                         }
                         .padding(18)
@@ -84,7 +84,7 @@ struct PlaybackPanel: View {
                                 .tracking(1)
                                 .foregroundStyle(Theme.accentText(scheme))
                             Text(upNextTitle)
-                                .font(.system(size: 12))
+                                .font(Theme.body(12))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
@@ -268,7 +268,7 @@ struct PlaybackPanel: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(.white)
-        .font(.system(size: 13, weight: .medium))
+        .font(Theme.body(13, .medium))
     }
 
     private func overlayHeader(compact: Bool) -> some View {
@@ -280,7 +280,7 @@ struct PlaybackPanel: View {
                     .foregroundStyle(.white.opacity(0.68))
                     .lineLimit(1)
                 Text(lessonTitle)
-                    .font(.system(size: compact ? 15 : 17, weight: .semibold))
+                    .font(Theme.body(compact ? 15 : 17, .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .help(lessonTitle)
@@ -294,7 +294,7 @@ struct PlaybackPanel: View {
                         .tracking(1.1)
                         .foregroundStyle(.white.opacity(0.62))
                     Text(upNextTitle)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(Theme.body(12, .medium))
                         .foregroundStyle(.white.opacity(0.94))
                         .lineLimit(1)
                 }
@@ -380,6 +380,7 @@ struct PlaybackPanel: View {
                                 Text("Loading preview…")
                             } else {
                                 Image(systemName: "photo")
+                                    .font(.system(size: 20))
                                 Text("Preview unavailable")
                             }
                         }
@@ -461,8 +462,12 @@ struct PlaybackPanel: View {
 
     private func playbackOptionsPopover(compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label("Playback settings", systemImage: "slider.horizontal.3")
-                .font(.system(size: 14, weight: .semibold))
+            Label {
+                Text("Playback settings").font(Theme.body(14, .semibold))
+            } icon: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 13, weight: .semibold))
+            }
             Divider()
             VStack(alignment: .leading, spacing: 8) {
                 Text("SPEED")
@@ -477,7 +482,7 @@ struct PlaybackPanel: View {
                             showFeedback(symbol: "speedometer", title: "\(String(format: "%.2g", rate))× speed")
                         } label: {
                             Text("\(rate, specifier: "%.2g")×")
-                                .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                .font(Theme.body(12, selected ? .semibold : .medium))
                                 .frame(maxWidth: .infinity, minHeight: 30)
                                 .foregroundStyle(selected ? Theme.accent : .primary)
                                 .background(selected ? Theme.accent.opacity(0.13) : Color.primary.opacity(0.045),
@@ -523,7 +528,7 @@ struct PlaybackPanel: View {
             }
             Divider()
             Text("Space Play/Pause · ←/→ Seek 10s · ↑/↓ Volume · M Mute · F Full Screen")
-                .font(.system(size: 10.5))
+                .font(Theme.body(10.5))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -541,7 +546,7 @@ struct PlaybackPanel: View {
             Text(title)
             Spacer()
         }
-        .font(.system(size: 12, weight: .medium))
+        .font(Theme.body(12, .medium))
         .padding(.vertical, 3)
         .contentShape(Rectangle())
     }
@@ -590,7 +595,7 @@ struct PlaybackPanel: View {
                 .font(.system(size: 19, weight: .semibold))
                 .frame(width: 28)
             Text(title)
-                .font(.system(size: 14, weight: .semibold))
+                .font(Theme.body(14, .semibold))
                 .monospacedDigit()
         }
         .foregroundStyle(.white)
@@ -638,7 +643,7 @@ struct PlaybackPanel: View {
                         .font(Theme.label(9)).tracking(1.2)
                         .foregroundStyle(engine.state == .ended ? Theme.doneText(scheme) : Theme.accentText(scheme))
                     Text("· \(lessonContext)")
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                        .font(Theme.body(12)).foregroundStyle(.secondary)
                 }
             }
             Text(lessonTitle)
@@ -667,7 +672,7 @@ struct PlaybackPanel: View {
 
             Button(action: onNext) {
                 HStack(spacing: 9) {
-                    Text("Next lesson").font(.system(size: 13, weight: .semibold))
+                    Text("Next lesson").font(Theme.body(13, .semibold))
                     Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold))
                 }
                 .padding(.horizontal, 14)
@@ -686,7 +691,7 @@ struct PlaybackPanel: View {
             Toggle("Auto-next", isOn: $autoplay)
                 .toggleStyle(.switch)
                 .controlSize(.mini)
-                .font(.system(size: 12))
+                .font(Theme.body(12))
                 .foregroundStyle(.secondary)
                 .tint(Theme.accentColor(scheme))
                 .fixedSize()

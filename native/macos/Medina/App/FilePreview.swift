@@ -60,7 +60,7 @@ struct ImagePreview: View {
         HStack(spacing: 14) {
             Button { scale = clamp(scale / 1.4); dragAnchor = offset } label: { Image(systemName: "minus.magnifyingglass") }
             Button { scale = fit; offset = .zero; dragAnchor = .zero } label: {
-                Text("\(Int((scale / max(fit, 0.0001)) * 100))%").monospacedDigit().font(.system(size: 11, weight: .semibold))
+                Text("\(Int((scale / max(fit, 0.0001)) * 100))%").monospacedDigit().font(Theme.body(11, .semibold))
             }
             Button { scale = clamp(scale * 1.4); dragAnchor = offset } label: { Image(systemName: "plus.magnifyingglass") }
         }
@@ -135,6 +135,7 @@ struct MarkdownPreview: View {
             } else {
                 ScrollView {
                     Text(rendered)
+                        .font(Theme.body(14))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(22)

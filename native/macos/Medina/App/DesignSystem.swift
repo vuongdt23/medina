@@ -43,9 +43,25 @@ enum Theme {
     }
 
     // MARK: Typography
-    /// Editorial serif headlines paired with native system sans for controls and metadata.
+    /// Editorial serif headlines, Inter for supporting text, and monospaced field labels.
     static func display(_ size: CGFloat, _ weight: Font.Weight = .bold) -> Font {
         .system(size: size, weight: weight, design: .serif)
+    }
+    static func body(_ size: CGFloat, _ weight: Font.Weight = .regular,
+                     relativeTo textStyle: Font.TextStyle = .body) -> Font {
+        let face: String
+        switch weight {
+        case .ultraLight, .thin: face = "Inter-Thin"
+        case .light: face = "Inter-Light"
+        case .regular: face = "Inter-Regular"
+        case .medium: face = "Inter-Medium"
+        case .semibold: face = "Inter-SemiBold"
+        case .bold: face = "Inter-Bold"
+        case .heavy: face = "Inter-ExtraBold"
+        case .black: face = "Inter-Black"
+        default: face = "Inter-Regular"
+        }
+        return .custom(face, size: size, relativeTo: textStyle)
     }
     static func label(_ size: CGFloat = 10) -> Font {
         .system(size: size, weight: .semibold, design: .monospaced)

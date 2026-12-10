@@ -16,6 +16,8 @@
 	<string>1</string>
 	<key>CFBundleDisplayName</key>
 	<string>Medina</string>
+	<key>ATSApplicationFontsPath</key>
+	<string>Fonts</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.education</string>
 	<key>NSAppTransportSecurity</key>

@@ -43,6 +43,7 @@ struct ItemDetail: View {
             content
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .font(Theme.body(13))
         .task(id: item.id) { await loadPreviewData() }
         .sheet(isPresented: $showingPreview, onDismiss: removePreviewFile) {
             if let localPreviewURL {
@@ -152,7 +153,7 @@ struct ItemDetail: View {
                 VStack(spacing: 8) {
                     Image(systemName: item.mediaKind == "audio" ? "music.note" : "play.rectangle")
                         .font(.system(size: 40)).foregroundStyle(Theme.accentText(scheme))
-                    Text(resumeLabel).font(.callout).foregroundStyle(.secondary)
+                    Text(resumeLabel).font(Theme.body(13)).foregroundStyle(.secondary)
                 }
             }
         } else if let errorMessage {
@@ -171,7 +172,7 @@ struct ItemDetail: View {
                                 .font(.system(size: 11, design: .monospaced))
                                 .textSelection(.enabled)
                         }
-                        .font(.system(size: 11))
+                        .font(Theme.body(11))
                     }
                 }
             }
