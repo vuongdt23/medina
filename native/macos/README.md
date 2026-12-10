@@ -39,8 +39,9 @@ The outline and playback inspector retain their SwiftUI identity across layout
 changes. `LibraryModel` continues to own the libmpv playback session. Progress reporting belongs
 to the course workspace, so it continues while a supporting file is open.
 
-Sidebar width, Focus mode, outline density, and auto-play preference are saved
-locally. A temporarily clamped width never replaces the user's preferred width.
+Sidebar width, resource-preview width, Focus mode, outline density, and auto-play
+preference are saved locally. A temporarily clamped width never replaces the user's
+preferred width.
 Automatically hiding navigation in compact mode does not overwrite Focus mode.
 Focus mode hides navigation and uses dark appearance in non-compact windows.
 
@@ -50,22 +51,33 @@ Focus mode hides navigation and uses dark appearance in non-compact windows.
   titles and section ancestry, preserving playback order and section context.
 - **⌃⌘S:** show/hide course content.
 - **⌘← / ⌘→:** previous/next lesson.
+- **Playback:** Space toggles play/pause; ←/→ seek 10 seconds; ↑/↓ adjust
+  volume by 5%; **M** toggles mute; **F** toggles fullscreen.
 - **Escape / Done:** dismiss compact navigation.
 - **Scope button:** explicitly scroll to the current lesson. Playback changes
   expand its ancestor sections without continually stealing the scroll position.
 - Comfortable rows wrap to two lines; the density menu offers compact rows.
-- Selection has a warm surface; the active lesson has a play glyph and amber
-  edge. Completed lessons use checks; partial progress uses a small ring.
-- Section cards use numbered headers, restrained borders, and a warm highlight
+- Selection uses a quiet paper-and-pine surface; the active lesson has a play
+  glyph and green edge. Completed lessons use checks; partial progress uses a ring.
+- Section rows use numbered headers, restrained separators, and a green highlight
   for the current section. Nested sections avoid stacked card backgrounds. A
   header has just one action: expand/collapse; selecting a lesson starts playback.
 - Medina supplies play/pause, seeking, volume, speed, audio/subtitle menus, and
   embedded libmpv rendering. Its edge-to-edge OSC uses a video scrim, lesson
-  context, a full-width timeline, warm-accent transport controls, and transient
+  context, a full-width timeline, forest-accent transport controls, and transient
   feedback; playback options move into an adaptive popover on compact windows.
   The footer adds only previous/next **lesson** navigation and an auto-next
   switch; it is not a duplicate transport bar.
-- The Continue/Resume card appears only before a playback session is active.
+- Opening a course goes directly to its learning workspace; playback follows the
+  existing resume/auto-play behavior. With no active lesson, the media stage stays
+  blank. There is no separate course overview or invented course copy.
+- The Library prioritizes the most recent unfinished lesson as a one-action resume
+  target, with other in-progress lessons in an expandable queue. Its catalog opens
+  as a structured course list; the grid remains an explicit layout choice.
+- Resource previews open beside the course stage in a resizable split. The player
+  remains visible and mounted; closing the preview restores the playing lesson.
+  The divider is keyboard-adjustable and keeps a minimum width for both panes.
+- The Continue/Resume card in the course outline appears only before playback.
 - With auto-play disabled, natural EOF shows completion; use the play button to replay.
 
 ## Seek previews
@@ -147,7 +159,10 @@ Manual acceptance checklist (requires the app and playable course media):
    Re-select the current lesson: dismiss navigation without restarting playback.
 7. Scroll elsewhere while playing. Confirm auto-advance doesn't force scrolling;
    use the scope button to return to the active lesson.
-8. Open a resource while playing; return using the player button in the header.
+8. Open a resource while playing. It should appear beside the lesson stage with
+   the course index visible. Drag the divider both ways, resize the window, and
+   verify both panes remain visible. Close the preview or choose Return to playing
+   lesson; verify playback continues at the same position.
 9. Check the redesigned OSC in wide and compact layouts: title/up-next header,
    edge-to-edge timeline, amber play control, playback-options popover, and
    transient seek/pause/speed feedback. Verify settings stay usable while the
@@ -171,8 +186,8 @@ Manual acceptance checklist (requires the app and playable course media):
 15. Tab to the seek slider and use arrow keys or VoiceOver adjustments; playback
     must seek immediately without requiring a mouse release.
 16. Open the Library at wide, standard, and 480 × 360 pt sizes. Confirm the
-    hierarchy remains search, Continue Watching when available, then All Courses,
-    without clipped connection controls or unusable cards.
+    hierarchy remains search, a Continue learning spotlight when available, then
+    the course index. Check the resume rail, list/grid switch, and connection controls.
 17. Search globally for a course, lesson, section, and resource. Verify grouped
     results, breadcrumbs, direct navigation/playback, Return-to-open, Escape to
     clear, and the labeled course-title fallback when the endpoint is unavailable.

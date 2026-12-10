@@ -17,10 +17,10 @@ private actor ControlledThumbnails {
         current?.resume(returning: Data(value.utf8))
     }
 
-    func fail() {
+    func fail(_ error: Error = CocoaError(.fileReadUnknown)) {
         let current = continuation
         continuation = nil
-        current?.resume(throwing: CocoaError(.fileReadUnknown))
+        current?.resume(throwing: error)
     }
 }
 
@@ -157,7 +157,9 @@ final class SeekPreviewControllerTests: XCTestCase {
             { try await decoder.generate($0) }
         }
         var diagnostics: [String] = []
-        preview.onDiagnostic = { _, message in diagnostics.append(message) }
+        preview.onDiagnostic = { _, message in
+            if message.contains("Seek preview failed") { diagnostics.append(message) }
+        }
         preview.load(url: url)
         preview.request(at: 1)
         try await waitUntil { await decoder.times == [1] }
@@ -183,7 +185,9 @@ final class SeekPreviewControllerTests: XCTestCase {
             throw CocoaError(.fileReadUnknown)
         }
         var diagnostics: [String] = []
-        preview.onDiagnostic = { _, message in diagnostics.append(message) }
+        preview.onDiagnostic = { _, message in
+            if message.contains("initialization failed") { diagnostics.append(message) }
+        }
         preview.load(url: url)
         preview.request(at: 1)
         XCTAssertNotNil(preview.lastError)
@@ -191,6 +195,45 @@ final class SeekPreviewControllerTests: XCTestCase {
         XCTAssertEqual(diagnostics.count, 1)
         preview.unload()
         XCTAssertNil(preview.lastError)
+    }
+
+    func testFailureDiagnosticsIncludeNSErrorChainAndRedactSourceURL() async throws {
+        let decoder = ControlledThumbnails()
+        let preview = SeekPreviewController(cacheLimit: 2) { _ in
+            { try await decoder.generate($0) }
+        }
+        var diagnostics: [String] = []
+        preview.onDiagnostic = { _, message in diagnostics.append(message) }
+        let privateURL = URL(string: "https://user:password@example.invalid/private/movie.mp4?token=secret")!
+        preview.load(url: privateURL)
+        preview.request(at: 12.7)
+        try await waitUntil { await decoder.times == [12] }
+        let underlying = NSError(domain: NSURLErrorDomain, code: -1009,
+                                 userInfo: [NSLocalizedDescriptionKey: "The Internet connection appears to be offline."])
+        let failure = NSError(domain: "AVFoundationErrorDomain", code: -11828,
+                              userInfo: [NSLocalizedDescriptionKey: "Cannot Open",
+                                        NSLocalizedFailureReasonErrorKey: "Unable to open https://example.invalid/private/movie.mp4?token=secret",
+                                        NSUnderlyingErrorKey: underlying])
+        await decoder.fail(failure)
+        try await waitUntil { preview.lastError != nil }
+        preview.request(at: 12.9)
+        try await waitUntil { await decoder.times == [12, 12] }
+        await decoder.fail(failure)
+        try await waitUntil { preview.lastError != nil }
+
+        let sourceLog = try XCTUnwrap(diagnostics.first { $0.contains("Seek preview source loaded") })
+        let failureLogs = diagnostics.filter { $0.contains("Seek preview failed") }
+        XCTAssertEqual(failureLogs.count, 1)
+        XCTAssertTrue(failureLogs[0].contains("AVFoundationErrorDomain(-11828)"))
+        XCTAssertTrue(failureLogs[0].contains("NSURLErrorDomain(-1009)"))
+        XCTAssertTrue(failureLogs[0].contains("time=12s"))
+        XCTAssertTrue(sourceLog.contains("https://example.invalid ext=mp4"))
+        XCTAssertFalse(diagnostics.joined().contains("password"))
+        XCTAssertFalse(diagnostics.joined().contains("token=secret"))
+        preview.unload()
+        let summary = try XCTUnwrap(diagnostics.first { $0.contains("failure summary") })
+        XCTAssertTrue(summary.contains("attempts=2"))
+        XCTAssertTrue(summary.contains("suppressedRepeats=1"))
     }
 
     func testRealThumbnailLeavesPlaybackSessionIdle() async throws {

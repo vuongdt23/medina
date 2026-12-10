@@ -8,12 +8,15 @@ import MedinaPlayback
 struct CourseFocus: View {
     @Bindable var model: LibraryModel
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("workspaceSidebarWidth") private var preferredSidebarWidth = 360.0
     @AppStorage("workspaceFocusMode") private var focusMode = false
+    @AppStorage("resourcePreviewWidth") private var preferredResourcePreviewWidth = 430.0
     @State private var layout: WorkspaceLayout = .standard
     @State private var measuredWindow = false
     @State private var compactContentOpen = false
     @State private var dragStartWidth: Double?
+    @State private var dragStartPreviewWidth: Double?
     @State private var focusSearchRequest = 0
     private let ticker = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
 
@@ -25,7 +28,7 @@ struct CourseFocus: View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
                 topBar
-                Divider()
+                Theme.hairline(scheme).frame(height: 1)
                 if let tree = model.tree, tree.id == model.selectedCourseID {
                     workspace(tree: tree, size: geometry.size)
                 } else if let loadingID = model.treeLoadingCourseID,
@@ -60,27 +63,39 @@ struct CourseFocus: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Button { model.backToLibrary() } label: {
                 Label("Library", systemImage: "chevron.left")
                     .labelStyle(.titleAndIcon)
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(minWidth: 32, minHeight: 34)
+                    .contentShape(Rectangle())
             }
             .keyboardShortcut("[", modifiers: .command)
             .help("Back to Library (⌘[)")
+            .accessibilityLabel("Back to Library")
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
 
             Text(model.tree.map { CourseName.clean($0.title) } ?? "Loading…")
-                .font(.system(size: 14, weight: .semibold))
+                .font(Theme.display(16, .medium))
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .help(model.tree?.originalName ?? model.tree?.title ?? "")
+                .accessibilityAddTraits(.isHeader)
 
             if let playing = model.lessonQueue?.current,
                model.selectedItemID != playing.id {
                 Button { model.selectItem(id: playing.id) } label: {
                     Image(systemName: "play.rectangle")
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
                 }
                 .help("Return to playing lesson")
-                .accessibilityLabel("Return to playing lesson")
+                .accessibilityLabel("Return to playing lesson: \(playing.title)")
             }
 
             Button {
@@ -89,6 +104,8 @@ struct CourseFocus: View {
                 focusSearchRequest += 1
             } label: {
                 Image(systemName: "magnifyingglass")
+                    .frame(width: 34, height: 34)
+                    .contentShape(Rectangle())
             }
             .keyboardShortcut("f", modifiers: .command)
             .help("Search course lessons (⌘F)")
@@ -96,6 +113,8 @@ struct CourseFocus: View {
 
             SettingsLink {
                 Image(systemName: "gearshape")
+                    .frame(width: 34, height: 34)
+                    .contentShape(Rectangle())
             }
             .help("Open Medina settings")
             .accessibilityLabel("Settings")
@@ -104,34 +123,78 @@ struct CourseFocus: View {
                 if layout == .compact { compactContentOpen.toggle() }
                 else { focusMode.toggle() }
             } label: {
-                Image(systemName: "sidebar.left")
+                Image(systemName: sidebarVisible ? "sidebar.left" : "sidebar.right")
+                    .frame(width: 34, height: 34)
+                    .contentShape(Rectangle())
             }
             .keyboardShortcut("s", modifiers: [.command, .control])
             .help(sidebarVisible ? "Hide course content" : "Show course content")
             .accessibilityLabel(sidebarVisible ? "Hide course content" : "Show course content")
-
+            .accessibilityValue(layout == .compact
+                                ? (compactContentOpen ? "Open" : "Closed")
+                                : (focusMode ? "Focus mode" : "Sidebar visible"))
         }
         .buttonStyle(.borderless)
         .font(.system(size: 13, weight: .medium))
-        .tint(Theme.accent)
-        .padding(.horizontal, 16)
-        .frame(height: 48)
-        .background(Theme.card(scheme))
+        .tint(Theme.accentColor(scheme))
+        .padding(.horizontal, 12)
+        .frame(height: 52)
+        .background(Theme.canvas(scheme))
     }
 
     private func workspace(tree: TreeNode, size: CGSize) -> some View {
-        let width = layout.sidebarWidth(preferred: preferredSidebarWidth, available: size.width)
-        let inline = sidebarVisible && layout != .compact
-        return ZStack(alignment: .leading) {
-            inspector(short: size.height < 540)
-                .padding(.leading, inline ? width + 6 : 0)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .allowsHitTesting(!(layout == .compact && sidebarVisible))
-                .disabled(layout == .compact && sidebarVisible)
-                .accessibilityHidden(layout == .compact && sidebarVisible)
+        let sidebarWidth = layout.sidebarWidth(preferred: preferredSidebarWidth, available: size.width)
+        let inlineSidebar = sidebarVisible && layout != .compact
+        let contentInset: CGFloat = inlineSidebar ? CGFloat(sidebarWidth + 6) : 0
+        let stageWidth = max(0, size.width - contentInset)
+        let minimumPlayerWidth = min(CGFloat(240), stageWidth)
+        let availablePreviewWidth = max(0, stageWidth - minimumPlayerWidth - 6)
+        let minimumPreviewWidth = min(CGFloat(220), availablePreviewWidth)
+        let maximumPreviewWidth = max(minimumPreviewWidth, min(CGFloat(760), availablePreviewWidth))
+        let previewWidth = min(maximumPreviewWidth,
+                               max(minimumPreviewWidth, CGFloat(preferredResourcePreviewWidth)))
 
-            // In compact mode the navigation is a drawer, or a full-content
-            // view below 600pt. Never squeeze a sliver of video beside it.
+        return ZStack(alignment: .leading) {
+            if let asset = model.selectedAsset {
+                // Keep the player mounted and visible beside the resource preview.
+                HStack(spacing: 0) {
+                    inspector(short: size.height < 540)
+                        .frame(minWidth: minimumPlayerWidth, maxWidth: .infinity, maxHeight: .infinity)
+                        .allowsHitTesting(!(layout == .compact && sidebarVisible))
+                        .disabled(layout == .compact && sidebarVisible)
+                        .accessibilityHidden(layout == .compact && sidebarVisible)
+
+                    resourceResizeHandle(minimum: minimumPreviewWidth,
+                                         maximum: maximumPreviewWidth,
+                                         current: previewWidth)
+
+                    ItemDetail(
+                        item: asset,
+                        client: model.currentClient,
+                        progress: model.courseProgress.progress(for: asset.id),
+                        onPlay: { model.playLesson($0) },
+                        onClose: { model.closeAssetPreview() }
+                    )
+                    .frame(width: previewWidth)
+                    .frame(maxHeight: .infinity)
+                    .background(Theme.canvas(scheme))
+                    .accessibilityIdentifier("course.resource-inspector")
+                }
+                .frame(width: stageWidth)
+                .padding(.leading, contentInset)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .zIndex(1)
+            } else {
+                inspector(short: size.height < 540)
+                    .padding(.leading, contentInset)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .allowsHitTesting(!(layout == .compact && sidebarVisible))
+                    .disabled(layout == .compact && sidebarVisible)
+                    .accessibilityHidden(layout == .compact && sidebarVisible)
+            }
+
+            // In compact mode navigation is a temporary drawer; choosing a
+            // resource closes it so the preview/player split gets the whole stage.
             if layout == .compact && sidebarVisible && size.width >= 600 {
                 Color.black.opacity(0.25)
                     .onTapGesture { compactContentOpen = false }
@@ -144,19 +207,54 @@ struct CourseFocus: View {
                     focusSearchRequest: focusSearchRequest,
                     onDismiss: layout == .compact ? { compactContentOpen = false } : nil
                 )
-                .frame(width: width)
-                if layout != .compact { resizeHandle(width: width) }
+                .frame(width: sidebarWidth)
+                if layout != .compact { resizeHandle(width: sidebarWidth) }
             }
-            .frame(width: width + (layout == .compact ? 0 : 6))
+            .frame(width: sidebarWidth + (layout == .compact ? 0 : 6))
             .frame(maxHeight: .infinity)
             .background(Theme.canvas(scheme))
-            .offset(x: sidebarVisible ? 0 : -width - 6)
+            .offset(x: sidebarVisible ? 0 : -sidebarWidth - 6)
             .opacity(sidebarVisible ? 1 : 0)
             .allowsHitTesting(sidebarVisible)
             .disabled(!sidebarVisible)
             .accessibilityHidden(!sidebarVisible)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: sidebarVisible)
+            .zIndex(2)
         }
         .clipped()
+    }
+
+    private func resourceResizeHandle(minimum: CGFloat, maximum: CGFloat, current: CGFloat) -> some View {
+        Rectangle()
+            .fill(Theme.hairline(scheme))
+            .frame(width: 6)
+            .overlay {
+                Capsule()
+                    .fill(Theme.accentColor(scheme).opacity(0.6))
+                    .frame(width: 2, height: 34)
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    if dragStartPreviewWidth == nil { dragStartPreviewWidth = Double(current) }
+                    let proposed = (dragStartPreviewWidth ?? Double(current)) - value.translation.width
+                    preferredResourcePreviewWidth = min(Double(maximum), max(Double(minimum), proposed))
+                }
+                .onEnded { _ in dragStartPreviewWidth = nil })
+            .accessibilityElement()
+            .accessibilityLabel("Resource preview width")
+            .accessibilityValue("\(Int(current)) points")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment:
+                    preferredResourcePreviewWidth = min(Double(maximum), Double(current) + 20)
+                case .decrement:
+                    preferredResourcePreviewWidth = max(Double(minimum), Double(current) - 20)
+                @unknown default: break
+                }
+            }
+            .disabled(maximum <= minimum)
+            .help("Drag to resize the resource preview")
     }
 
     private func resizeHandle(width: Double) -> some View {
@@ -183,14 +281,7 @@ struct CourseFocus: View {
     }
 
     @ViewBuilder private func inspector(short: Bool) -> some View {
-        let selected = model.selectedAsset?.id == model.selectedItemID ? model.selectedAsset : nil
-        if let selected, selected.type == "asset" {
-            ItemDetail(item: selected, client: model.currentClient,
-                       progress: model.courseProgress.progress(for: selected.id),
-                       onPlay: { model.playLesson($0) })
-                .id(selected.id)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let engine = model.playbackEngine {
+        if let engine = model.playbackEngine {
             PlaybackPanel(
                 engine: engine,
                 lessonTitle: model.lessonQueue?.current?.title ?? engine.title,
@@ -204,9 +295,9 @@ struct CourseFocus: View {
                 onNext: { model.playNext() }
             )
         } else {
-            ContentUnavailableView("Choose a lesson or file", systemImage: "play.rectangle",
-                                   description: Text("Open course content to start learning."))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // An intentionally quiet player stage: the course index is the place
+            // to choose a lesson; do not invent an overview or placeholder content.
+            Color.black
         }
     }
 

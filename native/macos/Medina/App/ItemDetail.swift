@@ -16,10 +16,14 @@ struct ItemDetail: View {
     let client: MedinaAPIClient?
     let progress: LessonProgress?
     var onPlay: (TreeNode) -> Void
+    var onClose: (() -> Void)? = nil
 
     @Environment(\.colorScheme) private var scheme
     @State private var isWorking = false
+    @State private var isDownloading = false
     @State private var errorMessage: String?
+    @State private var technicalError: String?
+    @State private var canRetryPreview = false
     @State private var previewData: Data?
     @State private var webMimeType: String = "text/html"
     @State private var localPreviewURL: URL?
@@ -35,7 +39,7 @@ struct ItemDetail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            Divider().overlay(Theme.hairline(scheme))
+            Theme.hairline(scheme).frame(height: 1)
             content
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -54,30 +58,46 @@ struct ItemDetail: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Chip(typeLabel, systemImage: typeIcon,
-                     tint: item.type == "lesson" ? Theme.accent : .secondary)
+                     tint: item.type == "lesson" ? Theme.accentText(scheme) : .secondary)
                 if let lang = CodeViewer.language(for: item.fileExtension) {
-                    Chip(lang.uppercased(), tint: Theme.accent)
+                    Chip(lang.uppercased(), tint: Theme.accentText(scheme))
                 }
                 if progress?.isEffectivelyComplete == true {
-                    Chip("Completed", systemImage: "checkmark", tint: Theme.done)
+                    Chip("Completed", systemImage: "checkmark", tint: Theme.doneText(scheme))
                 }
                 Spacer()
+                if let onClose {
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .semibold))
+                            .frame(width: 30, height: 30)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel("Return to course")
+                    .help("Close preview and return to the course")
+                }
             }
             Text(item.title)
-                .font(Theme.display(22, .bold))
+                .font(Theme.display(25, .semibold))
                 .lineLimit(3)
             HStack(spacing: 10) {
                 if let name = item.originalName, name != item.title {
-                    Text(name).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
+                    Label(name, systemImage: "doc.text")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
                 if let size = item.sizeBytes {
                     Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
-                        .font(.system(size: 11)).foregroundStyle(.tertiary)
+                        .font(Theme.label(10)).foregroundStyle(.tertiary)
                 }
             }
             actions
         }
-        .padding(20)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 19)
         .background(Theme.card(scheme))
     }
 
@@ -88,10 +108,11 @@ struct ItemDetail: View {
                 Button { onPlay(item) } label: {
                     Label(resumeLabel, systemImage: "play.fill")
                 }
-                .buttonStyle(.borderedProminent).tint(Theme.accent)
+                .buttonStyle(.borderedProminent).tint(Theme.accentColor(scheme))
             case "asset_directory":
                 Button { Task { await downloadAsset() } } label: {
-                    Label("Download folder as ZIP", systemImage: "archivebox")
+                    actionLabel(isDownloading ? "Downloading…" : "Download folder as ZIP",
+                                systemImage: "archivebox")
                 }.disabled(isWorking || client == nil)
             case "asset":
                 if supportsQuickLook {
@@ -106,13 +127,21 @@ struct ItemDetail: View {
                     } label: { Label("Copy", systemImage: "doc.on.doc") }
                 }
                 Button { Task { await downloadAsset() } } label: {
-                    Label("Download", systemImage: "arrow.down.to.line")
+                    actionLabel(isDownloading ? "Downloading…" : "Download",
+                                systemImage: "arrow.down.to.line")
                 }.disabled(isWorking || client == nil)
             default:
                 EmptyView()
             }
-            if isWorking { ProgressView().controlSize(.small) }
         }
+    }
+
+    private func actionLabel(_ title: String, systemImage: String) -> some View {
+        HStack(spacing: 6) {
+            if isDownloading { ProgressView().controlSize(.small) }
+            Label(title, systemImage: systemImage)
+        }
+        .frame(minWidth: 112, alignment: .center)
     }
 
     // MARK: Content
@@ -122,15 +151,29 @@ struct ItemDetail: View {
             centered {
                 VStack(spacing: 8) {
                     Image(systemName: item.mediaKind == "audio" ? "music.note" : "play.rectangle")
-                        .font(.system(size: 40)).foregroundStyle(Theme.accent.opacity(0.7))
+                        .font(.system(size: 40)).foregroundStyle(Theme.accentText(scheme))
                     Text(resumeLabel).font(.callout).foregroundStyle(.secondary)
                 }
             }
         } else if let errorMessage {
             centered {
-                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red).font(.callout)
-                    .multilineTextAlignment(.center)
+                VStack(spacing: 12) {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.secondary).font(.callout)
+                        .multilineTextAlignment(.center)
+                    if canRetryPreview {
+                        Button("Retry preview") { Task { await loadPreviewData() } }
+                            .disabled(isWorking)
+                    }
+                    if let technicalError {
+                        DisclosureGroup("Technical details") {
+                            Text(technicalError)
+                                .font(.system(size: 11, design: .monospaced))
+                                .textSelection(.enabled)
+                        }
+                        .font(.system(size: 11))
+                    }
+                }
             }
         } else if isWorking && previewData == nil {
             centered { ProgressView("Loading…").controlSize(.small) }
@@ -173,7 +216,7 @@ struct ItemDetail: View {
                 Image(systemName: "doc").font(.system(size: 32)).foregroundStyle(.tertiary)
                 Text("No inline preview for this file type.")
                     .font(.callout).foregroundStyle(.secondary)
-                Text("Use Quick Look or download the original.")
+                Text("Download the original file to open it in another app.")
                     .font(.caption).foregroundStyle(.tertiary)
             }
         }
@@ -240,6 +283,8 @@ struct ItemDetail: View {
     @MainActor private func loadPreviewData() async {
         previewData = nil
         errorMessage = nil
+        technicalError = nil
+        canRetryPreview = false
         guard item.type == "asset", let client else { return }
         let kind = self.kind
         guard kind != .unsupported else { return }
@@ -256,33 +301,43 @@ struct ItemDetail: View {
             }
         } catch let MedinaAPIError.httpStatus(status, _) where status == 415 {
             errorMessage = "The server does not allow inline preview for this file. Download the original instead."
+            technicalError = "HTTP 415"
+        } catch let MedinaAPIError.httpStatus(status, _) where status == 404 {
+            errorMessage = "This file is no longer available. Rescan the library to refresh its contents."
+            technicalError = "HTTP 404"
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = "The preview could not be loaded. Check the server connection and try again."
+            technicalError = error.localizedDescription
+            canRetryPreview = true
         }
     }
 
     @MainActor private func loadPreview() async {
         guard let client else { return }
-        isWorking = true; errorMessage = nil
+        isWorking = true; errorMessage = nil; technicalError = nil; canRetryPreview = false
         defer { isWorking = false }
         do {
             localPreviewURL = try await AssetActions.fetchPreviewFile(item, client: client)
             showingPreview = true
         } catch let MedinaAPIError.httpStatus(status, _) where status == 415 {
             errorMessage = "The server does not allow inline preview for this file. Download the original instead."
+            technicalError = "HTTP 415"
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = "The preview could not be opened. Try downloading the original file."
+            technicalError = error.localizedDescription
         }
     }
 
     @MainActor private func downloadAsset() async {
         guard let client else { return }
-        isWorking = true; errorMessage = nil
-        defer { isWorking = false }
+        isWorking = true; errorMessage = nil; technicalError = nil; canRetryPreview = false
+        isDownloading = true
+        defer { isWorking = false; isDownloading = false }
         do {
             try await AssetActions.download(item, client: client)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = "The download failed. Check the server connection and try again."
+            technicalError = error.localizedDescription
         }
     }
 

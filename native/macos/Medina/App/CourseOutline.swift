@@ -35,6 +35,7 @@ struct CourseOutline: View {
     var onDismiss: (() -> Void)? = nil
     @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("compactLessonRows") private var compactRows = false
     @State private var search = ""
     @State private var jumpRequest = 0
@@ -103,7 +104,9 @@ struct CourseOutline: View {
                     Task { @MainActor in
                         // Let the cleared search and expanded sections lay out.
                         await Task.yield()
-                        withAnimation { proxy.scrollTo(id, anchor: .center) }
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                            proxy.scrollTo(id, anchor: .center)
+                        }
                     }
                 }
                 .onChange(of: model.itemSelectionRevision) { _, _ in
@@ -112,7 +115,9 @@ struct CourseOutline: View {
                     revealSelectedItem(id: id)
                     Task { @MainActor in
                         await Task.yield()
-                        withAnimation { proxy.scrollTo(id, anchor: .center) }
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                            proxy.scrollTo(id, anchor: .center)
+                        }
                     }
                 }
             }
@@ -120,6 +125,7 @@ struct CourseOutline: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Theme.canvas(scheme))
+        .transaction { if reduceMotion { $0.disablesAnimations = true } }
         .onAppear { seedExpansionIfNeeded() }
         .task(id: "\(tree.id):\(model.outlineRevision)") {
             let root = tree
@@ -147,12 +153,18 @@ struct CourseOutline: View {
     // MARK: Navigation and search
 
     private var navigationHeader: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             HStack {
-                Text("Course content").font(.system(size: 14, weight: .semibold))
+                Text("COURSE INDEX")
+                    .font(Theme.label(10))
+                    .tracking(1.3)
+                    .foregroundStyle(Theme.accentText(scheme))
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button { jumpRequest += 1 } label: {
                     Image(systemName: "scope")
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
                 .disabled(model.lessonQueue?.current == nil)
@@ -162,6 +174,8 @@ struct CourseOutline: View {
                     Toggle("Compact lesson rows", isOn: $compactRows)
                 } label: {
                     Image(systemName: "line.3.horizontal.decrease")
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
@@ -170,55 +184,72 @@ struct CourseOutline: View {
                 if let onDismiss {
                     Button("Done", action: onDismiss)
                         .buttonStyle(.borderless)
+                        .frame(minWidth: 38, minHeight: 32)
                         .keyboardShortcut(.cancelAction)
                 }
             }
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                Image(systemName: "magnifyingglass").foregroundStyle(Theme.accentText(scheme))
                 TextField("Search lessons or sections", text: $search)
                     .focused($searchFocused)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
+                    .accessibilityLabel("Search lessons or sections")
                 if !search.isEmpty {
-                    Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel("Clear lesson search")
+                    Button { search = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Clear lesson search")
                 }
             }
-            .padding(9)
-            .background(Theme.hairline(scheme), in: RoundedRectangle(cornerRadius: 8))
+            .padding(.leading, 11)
+            .padding(.trailing, 5)
+            .frame(minHeight: 38)
+            .background(Theme.canvas(scheme), in: RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.hairline(scheme)))
         }
-        .padding(14)
+        .padding(.horizontal, 13)
+        .padding(.vertical, 11)
         .background(Theme.card(scheme))
+        .overlay(alignment: .bottom) { Theme.hairline(scheme).frame(height: 1) }
     }
 
     @ViewBuilder private var searchResults: some View {
         let results = LessonSearch.results(in: tree, query: search)
         if results.isEmpty {
             Text("No matching lessons")
-                .font(.callout).foregroundStyle(.secondary)
+                .font(.system(size: 13)).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity).padding(.vertical, 24)
+        } else {
+            Text("\(results.count) matching lesson\(results.count == 1 ? "" : "s")")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+                .accessibilityLabel("\(results.count) matching lessons")
         }
         ForEach(results) { result in
-            Button {
-                if model.lessonQueue?.current?.id != result.id { model.playLesson(result.lesson) }
-                model.selectItem(id: result.id)
-            } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    if !result.sectionPath.isEmpty {
-                        Text(result.sectionPath)
-                            .font(.system(size: 12)).foregroundStyle(.secondary)
-                            .lineLimit(2).padding(.horizontal, 9)
-                    }
-                    LessonRow(lesson: result.lesson,
-                              isSelected: result.id == model.selectedItemID,
-                              isPlaying: result.id == model.lessonQueue?.current?.id,
-                              progress: model.courseProgress.progress(for: result.id),
-                              durationSeconds: lessonDuration(result.lesson, model: model))
+            VStack(alignment: .leading, spacing: 2) {
+                if !result.sectionPath.isEmpty {
+                    Text(result.sectionPath)
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                        .lineLimit(2).padding(.horizontal, 9)
                 }
+                LessonRow(lesson: result.lesson,
+                          isSelected: result.id == model.selectedItemID,
+                          isPlaying: result.id == model.lessonQueue?.current?.id,
+                          progress: model.courseProgress.progress(for: result.id),
+                          durationSeconds: lessonDuration(result.lesson, model: model),
+                          onSelect: {
+                              if model.lessonQueue?.current?.id != result.id { model.playLesson(result.lesson) }
+                              model.selectItem(id: result.id)
+                          },
+                          onMarkCompleted: model.progressEnabled
+                              ? { try await model.markLessonCompleted(result.lesson) } : nil)
             }
-            .buttonStyle(.plain)
             .padding(.vertical, 4)
         }
     }
@@ -226,13 +257,16 @@ struct CourseOutline: View {
     @ViewBuilder private var progressFooter: some View {
         if model.progressEnabled, model.courseProgress.totalCount > 0 {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("Course progress")
+                HStack(alignment: .firstTextBaseline) {
+                    Text("YOUR PROGRESS")
+                        .font(Theme.label(9))
+                        .tracking(1.1)
                     Spacer()
-                    Text("\(model.courseProgress.completedCount)/\(model.courseProgress.totalCount) · \(Int(model.courseProgress.fraction * 100))%")
+                    Text("\(model.courseProgress.completedCount)/\(model.courseProgress.totalCount)  ·  \(Int(model.courseProgress.fraction * 100))%")
+                        .font(Theme.label(10))
                         .monospacedDigit()
                 }
-                .font(.system(size: 12)).foregroundStyle(.secondary)
+                .foregroundStyle(.secondary)
                 ProgressBar(fraction: model.courseProgress.fraction)
             }
             .padding(14)
@@ -270,7 +304,9 @@ struct CourseOutline: View {
         }
         for group in groups { _ = search(group) }
         guard !toOpen.isEmpty else { return }
-        withAnimation(.easeInOut(duration: 0.2)) { toOpen.forEach { expandedSections.insert($0) } }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+            toOpen.forEach { expandedSections.insert($0) }
+        }
     }
 
     private func revealSelectedItem(id: String) {
@@ -323,7 +359,7 @@ struct CourseOutline: View {
                 foldersToOpen = folders
             }
         }
-        withAnimation(.easeInOut(duration: 0.2)) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
             sectionsToOpen.forEach { expandedSections.insert($0) }
             resourceGroupsToOpen.forEach { expandedResources.insert($0) }
             foldersToOpen.forEach { expandedResources.insert($0) }
@@ -339,11 +375,12 @@ struct CourseOutline: View {
             VStack(spacing: 10) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(started ? "Continue where you left off" : "Start learning")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                        Text(started ? "CONTINUE YOUR ROUTE" : "BEGIN HERE")
+                            .font(Theme.label(8))
+                            .tracking(0.9)
+                            .foregroundStyle(Theme.accentText(scheme))
                         Text(target.title)
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(Theme.display(15, .semibold))
                             .lineLimit(1)
                     }
                     Spacer()
@@ -352,7 +389,7 @@ struct CourseOutline: View {
                             .font(.system(size: 12, weight: .semibold))
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Theme.accent)
+                    .tint(Theme.accentColor(scheme))
                 }
             }
             .padding(14)
@@ -364,8 +401,8 @@ struct CourseOutline: View {
 
 // MARK: - Section block
 
-/// Section cards carry hierarchy and progress, not another set of play controls.
-/// Nested sections use a lighter treatment instead of stacking cards in cards.
+/// Section rows carry hierarchy and completion without stacking cards inside
+/// cards. Nested sections use a lighter typographic treatment.
 struct SectionBlock: View {
     let group: SectionGroup
     let depth: Int
@@ -374,6 +411,7 @@ struct SectionBlock: View {
     @Binding var expandedSections: Set<String>
     @Binding var expandedResources: Set<String>
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var isHovering = false
     private var containsCurrentLesson: Bool {
@@ -430,35 +468,28 @@ struct SectionBlock: View {
                 }
             }
         }
-        .background {
+        .overlay(alignment: .bottom) {
             if !group.isSynthetic && depth == 0 {
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(containsCurrentLesson ? Theme.cardSelected(scheme) : Theme.card(scheme))
-            }
-        }
-        .overlay {
-            if !group.isSynthetic && depth == 0 {
-                RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(containsCurrentLesson ? Theme.accent.opacity(0.22) : Theme.hairline(scheme))
+                Theme.hairline(scheme).frame(height: 1).padding(.horizontal, 10)
             }
         }
         .id(group.id)
     }
 
     private func lessonRow(_ lesson: TreeNode) -> some View {
-        Button {
-            if model.lessonQueue?.current?.id != lesson.id { model.playLesson(lesson) }
-            model.selectItem(id: lesson.id)
-        } label: {
-            LessonRow(
-                lesson: lesson,
-                isSelected: lesson.id == model.selectedItemID,
-                isPlaying: lesson.id == model.lessonQueue?.current?.id,
-                progress: model.courseProgress.progress(for: lesson.id),
-                durationSeconds: lessonDuration(lesson, model: model)
-            )
-        }
-        .buttonStyle(.plain)
+        LessonRow(
+            lesson: lesson,
+            isSelected: lesson.id == model.selectedItemID,
+            isPlaying: lesson.id == model.lessonQueue?.current?.id,
+            progress: model.courseProgress.progress(for: lesson.id),
+            durationSeconds: lessonDuration(lesson, model: model),
+            onSelect: {
+                if model.lessonQueue?.current?.id != lesson.id { model.playLesson(lesson) }
+                model.selectItem(id: lesson.id)
+            },
+            onMarkCompleted: model.progressEnabled
+                ? { try await model.markLessonCompleted(lesson) } : nil
+        )
         .id(lesson.id)
     }
 
@@ -468,8 +499,8 @@ struct SectionBlock: View {
                 VStack(alignment: .leading, spacing: 7) {
                     HStack(spacing: 8) {
                         Text(sectionLabel)
-                            .font(.system(size: 10, weight: .bold)).tracking(1)
-                            .foregroundStyle(containsCurrentLesson ? Theme.accent : .secondary)
+                            .font(.system(size: 10, weight: .bold)).tracking(1.15)
+                            .foregroundStyle(containsCurrentLesson ? Theme.accentText(scheme) : .secondary)
                         Spacer(minLength: 0)
                         HStack(spacing: 4) {
                             if group.isComplete {
@@ -478,20 +509,20 @@ struct SectionBlock: View {
                             Text("\(group.completed)/\(group.total)").monospacedDigit()
                         }
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(group.isComplete ? Theme.done : .secondary)
+                        .foregroundStyle(group.isComplete ? Theme.doneText(scheme) : .secondary)
                     }
                     Text(group.section.title)
-                        .font(.system(size: depth > 0 ? 13 : 14, weight: .semibold))
+                        .font(Theme.display(depth > 0 ? 14 : 17, .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 DisclosureChevron(isOpen: isExpanded, size: 11)
             }
-            .padding(.vertical, depth > 0 ? 10 : 14)
-            .padding(.horizontal, 13)
-            .background(isHovering ? Theme.hairline(scheme) : .clear,
-                        in: RoundedRectangle(cornerRadius: 12))
+            .padding(.vertical, depth > 0 ? 9 : 12)
+            .padding(.horizontal, depth > 0 ? 10 : 12)
+            .background(isHovering ? Theme.cardSelected(scheme).opacity(0.55) : .clear,
+                        in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -501,8 +532,12 @@ struct SectionBlock: View {
     }
 
     private func toggle(_ set: inout Set<String>, _ id: String) {
-        withAnimation(.easeInOut(duration: 0.2)) {
+        if reduceMotion {
             if set.contains(id) { set.remove(id) } else { set.insert(id) }
+        } else {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                if set.contains(id) { set.remove(id) } else { set.insert(id) }
+            }
         }
     }
 
@@ -516,24 +551,73 @@ struct LessonRow: View {
     let isPlaying: Bool
     let progress: LessonProgress?
     let durationSeconds: Double?
+    var onSelect: () -> Void = {}
+    var onMarkCompleted: (() async throws -> Void)? = nil
     @Environment(\.colorScheme) private var scheme
     @AppStorage("compactLessonRows") private var compactRows = false
+    @State private var isMarkingCompleted = false
+    @State private var completionError: String?
+
+    private var isComplete: Bool { progress?.isEffectivelyComplete == true }
 
     var body: some View {
-        HStack(spacing: 10) {
-            statusGlyph.frame(width: 18)
-            Text(lesson.title)
-                .font(.system(size: 14, weight: isPlaying ? .semibold : .regular))
-                .foregroundStyle(.primary)
-                .lineLimit(compactRows ? 1 : 2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if let label = durationSeconds.flatMap({ Duration.lessonLabel(seconds: $0) }) {
-                Text(label)
-                    .font(.system(size: 12)).monospacedDigit()
-                    .foregroundStyle(.secondary)
+        HStack(spacing: 2) {
+            Button(action: onSelect) {
+                HStack(spacing: 10) {
+                    statusGlyph.frame(width: 18)
+                    Text(lesson.title)
+                        .font(.system(size: 14, weight: isPlaying ? .semibold : .regular))
+                        .foregroundStyle(.primary)
+                        .lineLimit(compactRows ? 1 : 2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let label = durationSeconds.flatMap({ Duration.lessonLabel(seconds: $0) }) {
+                        Text(label)
+                            .font(.system(size: 12)).monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, compactRows ? 6 : 10)
+                .padding(.leading, 10)
+                .padding(.trailing, 4)
+                .frame(maxWidth: .infinity, minHeight: compactRows ? 32 : 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(lesson.title)
+            .accessibilityValue(isPlaying ? "Current lesson" : (isComplete ? "Completed" : ""))
+            .help(lesson.originalName ?? lesson.title)
+
+            if !isComplete, let onMarkCompleted {
+                Button {
+                    guard !isMarkingCompleted else { return }
+                    isMarkingCompleted = true
+                    Task { @MainActor in
+                        defer { isMarkingCompleted = false }
+                        do {
+                            try await onMarkCompleted()
+                        } catch {
+                            completionError = "Check the server connection and try again."
+                        }
+                    }
+                } label: {
+                    Group {
+                        if isMarkingCompleted {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "checkmark.circle")
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(Theme.doneColor(scheme))
+                        }
+                    }
+                    .frame(width: 30, height: 30)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isMarkingCompleted)
+                .accessibilityLabel("Mark \(lesson.title) completed")
+                .help("Mark lesson completed")
             }
         }
-        .padding(.vertical, compactRows ? 6 : 10).padding(.horizontal, 10)
         .frame(minHeight: compactRows ? 32 : 44)
         .background(isSelected ? Theme.cardSelected(scheme) : .clear,
                     in: RoundedRectangle(cornerRadius: 8))
@@ -543,18 +627,23 @@ struct LessonRow: View {
             }
         }
         .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(isPlaying ? "Current lesson" : (progress?.isEffectivelyComplete == true ? "Completed" : ""))
-        .help(lesson.originalName ?? lesson.title)
+        .alert("Couldn't mark lesson complete", isPresented: Binding(
+            get: { completionError != nil },
+            set: { if !$0 { completionError = nil } }
+        )) {
+            Button("OK", role: .cancel) { completionError = nil }
+        } message: {
+            Text(completionError ?? "")
+        }
     }
 
     @ViewBuilder private var statusGlyph: some View {
         if isPlaying {
             Image(systemName: "play.fill")
-                .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.accent)
+                .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.accentText(scheme))
         } else if progress?.isEffectivelyComplete == true {
             Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 14)).foregroundStyle(Theme.done)
+                .font(.system(size: 14)).foregroundStyle(Theme.doneColor(scheme))
         } else if let f = progress?.fraction, f > 0.01 {
             ProgressRing(fraction: f, size: 15, lineWidth: 2, showsLabel: false)
         } else {
@@ -646,7 +735,7 @@ struct ResourceFolderRow: View {
                     HStack(spacing: 8) {
                         DisclosureChevron(isOpen: isOpen, size: 9)
                         Image(systemName: isOpen ? "folder.fill" : "folder")
-                            .font(.system(size: 12)).foregroundStyle(Theme.accentSoft).frame(width: 16)
+                            .font(.system(size: 12)).foregroundStyle(Theme.accentText(scheme)).frame(width: 16)
                         Text(node.title).font(.system(size: 13)).foregroundStyle(.primary).lineLimit(2)
                         Spacer(minLength: 6)
                         Text("\(fileCount)")
@@ -663,6 +752,9 @@ struct ResourceFolderRow: View {
                 .foregroundStyle(.secondary)
                 .disabled(isWorking || model.currentClient == nil)
                 .help("Download folder as ZIP")
+                .accessibilityLabel("Download \(node.title) folder as ZIP")
+                .accessibilityHint("Downloads this folder and its contents as a ZIP archive")
+                .frame(width: 30, height: 30)
             }
             .padding(.vertical, 4).padding(.horizontal, 9)
             if isOpen {
@@ -691,29 +783,59 @@ struct ResourceFileRow: View {
     private var isSelected: Bool { node.id == model.selectedItemID }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Color.clear.frame(width: CGFloat(depth) * 14)
-            FileTypeIcon(fileExtension: node.fileExtension, name: node.originalName ?? node.title)
-            Text(node.title).font(.system(size: 13)).foregroundStyle(.primary).lineLimit(2)
-            Spacer(minLength: 6)
-            if isHovering {
-                Button { Task { await download() } } label: {
-                    Image(systemName: "arrow.down.to.line").font(.system(size: 11))
+        HStack(spacing: 4) {
+            Button { model.selectAsset(node) } label: {
+                HStack(spacing: 8) {
+                    Color.clear.frame(width: CGFloat(depth) * 14)
+                    FileTypeIcon(fileExtension: node.fileExtension, name: node.originalName ?? node.title)
+                    Text(node.title)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                    Spacer(minLength: 6)
+                    if !isHovering, let size = node.sizeBytes {
+                        Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                    }
                 }
-                .buttonStyle(.plain).foregroundStyle(.secondary)
-                .disabled(isWorking || model.currentClient == nil)
-                .help("Download")
-            } else if let size = node.sizeBytes {
-                Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
-                    .font(.system(size: 10, design: .monospaced)).foregroundStyle(.tertiary)
+                .padding(.vertical, 5)
+                .padding(.leading, 9)
+                .padding(.trailing, 4)
+                .frame(minHeight: 36)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(isSelected ? Theme.accent.opacity(scheme == .dark ? 0.2 : 0.12) : .clear,
+                            in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(RoundedRectangle(cornerRadius: 6))
             }
-            if isWorking { ProgressView().controlSize(.small) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(node.title)
+            .accessibilityValue(isSelected ? "Selected" : "")
+
+            Button { Task { await download() } } label: {
+                if isWorking {
+                    ProgressView().controlSize(.small)
+                        .frame(width: 30, height: 30)
+                } else {
+                    Image(systemName: "arrow.down.to.line")
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                }
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .disabled(isWorking || model.currentClient == nil)
+            .help(isWorking ? "Downloading \(node.title)" : "Download \(node.title)")
+            .accessibilityLabel(isWorking ? "Downloading \(node.title)" : "Download \(node.title)")
+            .accessibilityValue(isWorking ? "In progress" : "")
+            .accessibilityHint("Downloads this resource file")
         }
-        .padding(.vertical, 4).padding(.horizontal, 9)
-        .background(isSelected ? Theme.accent.opacity(scheme == .dark ? 0.2 : 0.12) : .clear,
-                    in: RoundedRectangle(cornerRadius: 6))
+        .padding(.vertical, 2)
+        .padding(.horizontal, 5)
+        .background(isHovering ? Theme.hairline(scheme).opacity(0.55) : .clear,
+                    in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
-        .onTapGesture { model.selectAsset(node) }
         .onHover { isHovering = $0 }
         .help(node.originalName ?? node.title)
         .id(node.id)

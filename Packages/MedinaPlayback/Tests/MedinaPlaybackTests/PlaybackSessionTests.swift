@@ -40,6 +40,30 @@ final class PlaybackSessionTests: XCTestCase {
         XCTAssertFalse(MpvPlaybackEngine.naturalEndTimelineIsConsistent(time: .zero, duration: nil))
     }
 
+    func testIdleAtEOFForLoadedMediaIsNaturalEnd() {
+        XCTAssertEqual(
+            MpvPlaybackEngine.idleOutcome(titleIsEmpty: false, loadElapsed: 426,
+                                          didLoadMedia: true, reachedEOF: true),
+            .naturalEnd
+        )
+    }
+
+    func testIdleAfterLoadedMediaIsNotClassifiedAsFailedOpen() {
+        XCTAssertEqual(
+            MpvPlaybackEngine.idleOutcome(titleIsEmpty: false, loadElapsed: 426,
+                                          didLoadMedia: true, reachedEOF: false),
+            .waiting
+        )
+    }
+
+    func testIdleLoadThatNeverOpenedStillFailsAfterTimeout() {
+        XCTAssertEqual(
+            MpvPlaybackEngine.idleOutcome(titleIsEmpty: false, loadElapsed: 31,
+                                          didLoadMedia: false, reachedEOF: false),
+            .failedToOpen
+        )
+    }
+
     func testSubtitleRetainsItsOriginalFilenameForFormatDetection() {
         let subtitle = PlaybackSubtitle(
             url: URL(string: "https://example.invalid/assets/123/content")!,
@@ -48,5 +72,17 @@ final class PlaybackSessionTests: XCTestCase {
         XCTAssertEqual(subtitle.filename, "captions.en.srt")
         XCTAssertEqual(subtitle.url.pathExtension, "")
         XCTAssertEqual(PlaybackSubtitle(url: subtitle.url, filename: "..").filename, "subtitle.srt")
+    }
+
+    func testVolumeAdjustmentClampsToTheSupportedRange() {
+        let session = PlaybackSession()
+        session.setVolume(0.5)
+
+        session.adjustVolume(by: 0.05)
+        XCTAssertEqual(session.volume, 0.55, accuracy: 0.0001)
+        session.adjustVolume(by: 1)
+        XCTAssertEqual(session.volume, 1)
+        session.adjustVolume(by: -2)
+        XCTAssertEqual(session.volume, 0)
     }
 }

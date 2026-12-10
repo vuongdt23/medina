@@ -219,7 +219,7 @@ func TestSearchCompletionAndRecentProgressFeatures(t *testing.T) {
 		t.Fatal(err)
 	}
 	progress, ok := courseData["progress"].(map[string]any)
-	if !ok || progress["totalCount"] != float64(1) || progress["percent"] != float64(0) {
+	if !ok || progress["totalCount"] != float64(1) || progress["percent"] != float64(0) || progress["startedCount"] != float64(1) {
 		t.Fatalf("unexpected inline course progress: %+v", courseData)
 	}
 }
@@ -638,6 +638,7 @@ func TestLessonProgressRoundTripAndCourseAggregation(t *testing.T) {
 		Lessons        map[string]any `json:"lessons"`
 		CompletedCount int            `json:"completedCount"`
 		TotalCount     int            `json:"totalCount"`
+		StartedCount   int            `json:"startedCount"`
 	}
 	if err := json.Unmarshal(courseRec.Body.Bytes(), &agg); err != nil {
 		t.Fatal(err)
@@ -647,6 +648,9 @@ func TestLessonProgressRoundTripAndCourseAggregation(t *testing.T) {
 	}
 	if agg.CompletedCount != 1 {
 		t.Fatalf("expected completedCount=1, got %d", agg.CompletedCount)
+	}
+	if agg.StartedCount != 1 {
+		t.Fatalf("expected startedCount=1, got %d", agg.StartedCount)
 	}
 	if _, ok := agg.Lessons[lessonA]; !ok {
 		t.Fatal("aggregation missing the completed lesson")

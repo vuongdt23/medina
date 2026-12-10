@@ -32,7 +32,8 @@ struct MedinaApp: App {
 final class LibraryModel {
     var origin = UserDefaults.standard.string(forKey: "serverOrigin") ?? "http://127.0.0.1:17843"
     var connectionMessage = "Not connected"
-    var showConnectionSheet = !UserDefaults.standard.bool(forKey: "hasConnectedSuccessfully")
+    var connectionFailed = false
+    var showConnectionSheet = false
     var errorMessage: String?
     var info: SystemInfo?
     var libraries: [Library] = []
@@ -54,6 +55,12 @@ final class LibraryModel {
     func selectAsset(_ asset: TreeNode) {
         selectedAsset = asset
         selectedItemID = asset.id
+        itemSelectionRevision += 1
+    }
+    func closeAssetPreview() {
+        guard selectedAsset != nil else { return }
+        selectedAsset = nil
+        selectedItemID = lessonQueue?.current?.id
         itemSelectionRevision += 1
     }
     var status: IndexStatus?
@@ -155,6 +162,7 @@ final class LibraryModel {
             courses = try await api.courses(libraryID: library.id, profileID: progressEnabled ? profileIdentifier : nil)
             guard connectionToken == token else { return }
             connectionMessage = "Connected · API \(info?.apiVersion ?? "?")"
+            connectionFailed = false
             AppSettings.shared.logInfo("Connected to Medina API \(info?.apiVersion ?? "?")", category: "connection")
             UserDefaults.standard.set(true, forKey: "hasConnectedSuccessfully")
             errorMessage = nil
@@ -171,8 +179,8 @@ final class LibraryModel {
         } catch {
             guard connectionToken == token else { return }
             connectionMessage = "Connection failed"
+            connectionFailed = true
             AppSettings.shared.logInfo("Connection failed: \(error.localizedDescription)", category: "connection")
-            showConnectionSheet = true
             errorMessage = error.localizedDescription
             if let cached = cache?.load() {
                 libraries = cached.libraries
@@ -314,6 +322,26 @@ final class LibraryModel {
         }
     }
 
+    func markLessonCompleted(_ lesson: TreeNode) async throws {
+        guard lesson.type == "lesson", progressEnabled, let client,
+              let courseID = selectedCourseID else { return }
+        let profileID = profileIdentifier
+        var previous = courseProgress.progress(for: lesson.id) ?? LessonProgress(itemId: lesson.id)
+        if lessonQueue?.current?.id == lesson.id, let playbackEngine {
+            previous.positionSeconds = max(previous.positionSeconds, playbackEngine.currentTime)
+            if playbackEngine.duration > 0 { previous.durationSeconds = playbackEngine.duration }
+        }
+        if previous.durationSeconds <= 0 {
+            previous.durationSeconds = lesson.durationSeconds ?? 0
+        }
+        let record = previous.markingCompleted()
+        let stored = try await client.putLessonProgress(id: lesson.id, profileID: profileID,
+                                                        record, completed: true)
+        guard self.profileIdentifier == profileID, self.selectedCourseID == courseID else { return }
+        updateLocalProgress(stored)
+        await loadRecent()
+    }
+
     /// Optimistically folds a new record into the in-memory course progress so
     /// the outline and sidebar update immediately, before the server round-trip.
     private func updateLocalProgress(_ record: LessonProgress) {
@@ -337,9 +365,13 @@ final class LibraryModel {
         guard let selectedCourseID,
               let index = courses.firstIndex(where: { $0.id == selectedCourseID }) else { return }
         let percent = progress.totalCount > 0 ? Int((progress.fraction * 100).rounded()) : 0
+        let startedCount = progress.lessons.values.filter {
+            $0.completed || $0.positionSeconds > 0
+        }.count
         courses[index].progress = CourseProgressSummary(completedCount: progress.completedCount,
                                                         totalCount: progress.totalCount,
-                                                        percent: percent)
+                                                        percent: percent,
+                                                        startedCount: startedCount)
     }
 
     private func loadQueuedLesson(_ lesson: TreeNode, userInitiated: Bool = true) {
@@ -390,10 +422,14 @@ final class LibraryModel {
 
     /// Pushes into the course focus screen and loads its content. Switching to
     /// a different course stops any playback bound to the previous course.
-    func openCourse(_ course: Course) async {
+    func openCourse(_ course: Course, autoPlay: Bool = true) async {
         if selectedCourseID != course.id { stopPlayback() }
         route = .course(course.id)
         await selectCourse(course)
+        guard autoPlay, selectedCourseID == course.id,
+              let tree, tree.id == course.id,
+              let target = CourseTree.playbackTargetOnOpen(in: tree, progress: courseProgress) else { return }
+        playLesson(target)
     }
 
     /// Returns to the library grid and stops playback — the player belongs to
@@ -480,8 +516,8 @@ final class LibraryModel {
 
     func openSearchResult(_ result: SearchResult) async {
         guard let course = courses.first(where: { $0.id == result.courseId || $0.id == result.id }) else { return }
-        await openCourse(course)
-        guard let tree else { return }
+        await openCourse(course, autoPlay: result.type == "course")
+        guard let tree, tree.id == course.id else { return }
         switch result.type {
         case "lesson":
             playLesson(id: result.id)
@@ -498,7 +534,7 @@ final class LibraryModel {
 
     func openRecent(_ item: RecentProgressItem) async {
         guard let course = courses.first(where: { $0.id == item.courseId }) else { return }
-        await openCourse(course)
+        await openCourse(course, autoPlay: false)
         let record = LessonProgress(itemId: item.itemId, positionSeconds: item.positionSeconds,
                                     durationSeconds: item.durationSeconds, completed: item.completed,
                                     updatedAt: item.updatedAt)
@@ -557,19 +593,30 @@ final class LibraryModel {
             guard self.client === client else { return }
             status = updatedStatus
             courses = updatedCourses
+            if connectionFailed {
+                connectionFailed = false
+                connectionMessage = "Connected · API \(info?.apiVersion ?? "?")"
+                errorMessage = nil
+            }
             await loadRecent()
             let refreshTree = updatedStatus.state == "scanning" || (previousState == "scanning" && updatedStatus.state != "scanning")
             if refreshTree, let selectedCourseID {
                 await loadTree(courseID: selectedCourseID, token: treeRequestToken)
             }
             persistCache()
-        } catch { errorMessage = error.localizedDescription }
+        } catch {
+            errorMessage = error.localizedDescription
+            connectionMessage = "Connection failed"
+            connectionFailed = true
+        }
     }
 
     func rescan() async {
         guard let client else { return }
         do { try await client.startScan(); await refresh() }
-        catch { errorMessage = error.localizedDescription }
+        catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     private func persistCache() {
@@ -582,26 +629,25 @@ final class LibraryModel {
 struct LibraryWindow: View {
     @State private var model = LibraryModel()
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
             Theme.canvas(scheme).ignoresSafeArea()
-            switch model.route {
-            case .library:
-                LibraryHome(model: model)
-                    .transition(.asymmetric(
-                        insertion: .move(edge: .leading).combined(with: .opacity),
-                        removal: .move(edge: .leading).combined(with: .opacity)))
-            case .course:
+            LibraryHome(model: model)
+                .opacity(model.route == .library ? 1 : 0)
+                .allowsHitTesting(model.route == .library)
+                .accessibilityHidden(model.route != .library)
+                .zIndex(model.route == .library ? 1 : 0)
+            if case .course = model.route {
                 CourseFocus(model: model)
-                    .transition(.asymmetric(
-                        insertion: .move(edge: .trailing).combined(with: .opacity),
-                        removal: .move(edge: .trailing).combined(with: .opacity)))
+                    .transition(.opacity)
+                    .zIndex(2)
             }
         }
-        .animation(.easeInOut(duration: 0.32), value: model.route)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: model.route)
         .task {
-            if !model.showConnectionSheet { await model.connect() }
+            await model.connect()
         }
         .task {
             while !Task.isCancelled {
@@ -613,7 +659,7 @@ struct LibraryWindow: View {
             ConnectionSetupView(model: model)
                 .frame(width: 520, height: 440)
         }
-        .alert("Medina", isPresented: Binding(get: { model.errorMessage != nil && !model.showConnectionSheet }, set: { if !$0 { model.errorMessage = nil } })) {
+        .alert("Medina", isPresented: Binding(get: { model.errorMessage != nil && !model.showConnectionSheet && !model.connectionFailed }, set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK") { model.errorMessage = nil }
         } message: { Text(model.errorMessage ?? "") }
     }

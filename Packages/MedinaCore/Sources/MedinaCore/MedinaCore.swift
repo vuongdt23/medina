@@ -4,11 +4,15 @@ public struct CourseProgressSummary: Codable, Hashable, Sendable {
     public var completedCount: Int
     public var totalCount: Int
     public var percent: Int
+    /// Number of lessons with saved nonzero playback or completion progress.
+    /// Nil means the server does not provide authoritative started-state data.
+    public var startedCount: Int?
 
-    public init(completedCount: Int = 0, totalCount: Int = 0, percent: Int = 0) {
+    public init(completedCount: Int = 0, totalCount: Int = 0, percent: Int = 0, startedCount: Int? = nil) {
         self.completedCount = completedCount
         self.totalCount = totalCount
         self.percent = percent
+        self.startedCount = startedCount
     }
 
     public var fraction: Double {
@@ -16,6 +20,17 @@ public struct CourseProgressSummary: Codable, Hashable, Sendable {
             return min(1, max(0, Double(completedCount) / Double(totalCount)))
         }
         return min(1, max(0, Double(percent) / 100))
+    }
+}
+
+public enum ProgressTimestamp {
+    public static func date(from rawValue: String?) -> Date? {
+        guard let rawValue else { return nil }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: rawValue) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: rawValue)
     }
 }
 
@@ -144,6 +159,13 @@ public struct LessonProgress: Codable, Hashable, Sendable {
     public var isEffectivelyComplete: Bool {
         completed || (durationSeconds > 0 && positionSeconds / durationSeconds >= 0.95)
     }
+
+    /// Returns an explicitly completed copy without discarding saved playback progress.
+    public func markingCompleted() -> LessonProgress {
+        var updated = self
+        updated.completed = true
+        return updated
+    }
 }
 
 /// Aggregate course progress: a record per lesson that has any progress, plus
@@ -152,11 +174,14 @@ public struct CourseProgress: Codable, Hashable, Sendable {
     public var lessons: [String: LessonProgress]
     public var completedCount: Int
     public var totalCount: Int
+    public var startedCount: Int?
 
-    public init(lessons: [String: LessonProgress] = [:], completedCount: Int = 0, totalCount: Int = 0) {
+    public init(lessons: [String: LessonProgress] = [:], completedCount: Int = 0, totalCount: Int = 0,
+                startedCount: Int? = nil) {
         self.lessons = lessons
         self.completedCount = completedCount
         self.totalCount = totalCount
+        self.startedCount = startedCount
     }
 
     public static let empty = CourseProgress()
@@ -628,15 +653,25 @@ public enum CourseTree {
     /// effectively complete. Falls back to the first lesson when everything is
     /// complete. Returns nil only for a course with no lessons.
     public static func resumeTarget(in root: TreeNode, progress: CourseProgress) -> TreeNode? {
-        let ordered = lessons(in: root)
+        resumeTarget(in: lessons(in: root), progress: progress)
+    }
+
+    /// The playable lesson to open when entering a course. A saved incomplete
+    /// video wins; otherwise start at the first playable video in course order.
+    public static func playbackTargetOnOpen(in root: TreeNode, progress: CourseProgress) -> TreeNode? {
+        let playable = lessons(in: root).filter { $0.streamUrl != nil }
+        return resumeTarget(in: playable, progress: progress)
+    }
+
+    private static func resumeTarget(in ordered: [TreeNode], progress: CourseProgress) -> TreeNode? {
         guard !ordered.isEmpty else { return nil }
         let incomplete = ordered.filter { !(progress.progress(for: $0.id)?.isEffectivelyComplete ?? false) }
         if incomplete.isEmpty { return ordered.first }
-        // Prefer the most recently touched incomplete lesson; updatedAt is an
-        // ISO-8601 string, so lexical ordering matches chronological ordering.
+        // Prefer the most recently touched incomplete lesson. Parse timestamps
+        // because RFC3339 fractional seconds are not lexically ordered with whole seconds.
         let touched = incomplete
-            .compactMap { lesson -> (TreeNode, String)? in
-                guard let stamp = progress.progress(for: lesson.id)?.updatedAt else { return nil }
+            .compactMap { lesson -> (TreeNode, Date)? in
+                guard let stamp = ProgressTimestamp.date(from: progress.progress(for: lesson.id)?.updatedAt) else { return nil }
                 return (lesson, stamp)
             }
             .max { $0.1 < $1.1 }

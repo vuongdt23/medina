@@ -1,64 +1,120 @@
 import SwiftUI
 
-/// Centralized visual language for Medina — a "warm editorial" reading room for
-/// course libraries. One confident amber accent over warm paper/ink neutrals,
-/// rounded display type, soft layered depth. Light and dark are both first-class.
+/// Centralized visual language for Medina: native SF typography, one restrained
+/// amber accent, and warm paper/ink surfaces. Light and dark are first-class.
 enum Theme {
-    // MARK: Accent
-    /// Signature amber — warm, confident, legible on both schemes.
-    static let accent = Color(red: 0.90, green: 0.52, blue: 0.18)
-    static let accentSoft = Color(red: 0.96, green: 0.74, blue: 0.42)
+    // MARK: Atlas palette
+    /// Mineral green is the signature ink: restrained on paper, legible in the player.
+    static let accent = Color(red: 0.27, green: 0.43, blue: 0.32)
+    static func accentText(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.72, green: 0.84, blue: 0.70)
+                        : Color(red: 0.20, green: 0.36, blue: 0.25)
+    }
+    /// Mid-tone accent for fills and progress marks; lifted in dark appearance.
+    static func accentColor(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.51, green: 0.69, blue: 0.51) : accent
+    }
+    static let actionLabel = Color(red: 0.97, green: 0.96, blue: 0.91)
+    static let accentSoft = Color(red: 0.66, green: 0.75, blue: 0.57)
+    static let done = Color(red: 0.36, green: 0.57, blue: 0.39)
+    static func doneColor(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.52, green: 0.71, blue: 0.53) : done
+    }
+    static func doneText(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.72, green: 0.85, blue: 0.70)
+                        : Color(red: 0.23, green: 0.43, blue: 0.27)
+    }
 
-    /// Completion green that sits beside the amber without clashing.
-    static let done = Color(red: 0.36, green: 0.68, blue: 0.45)
-
-    // MARK: Surfaces (scheme-aware)
+    // MARK: Paper and ink
     static func canvas(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 0.11, green: 0.105, blue: 0.10)
-                        : Color(red: 0.98, green: 0.975, blue: 0.96)
+        scheme == .dark ? Color(red: 0.085, green: 0.105, blue: 0.09)
+                        : Color(red: 0.949, green: 0.945, blue: 0.91)
     }
     static func card(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 0.16, green: 0.155, blue: 0.145)
-                        : Color.white
+        scheme == .dark ? Color(red: 0.125, green: 0.15, blue: 0.13)
+                        : Color(red: 0.985, green: 0.98, blue: 0.95)
     }
     static func cardSelected(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 0.22, green: 0.18, blue: 0.13)
-                        : Color(red: 1.0, green: 0.96, blue: 0.90)
+        scheme == .dark ? Color(red: 0.17, green: 0.22, blue: 0.18)
+                        : Color(red: 0.89, green: 0.92, blue: 0.86)
     }
     static func hairline(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06)
+        scheme == .dark ? Color.white.opacity(0.11) : Color(red: 0.30, green: 0.34, blue: 0.27).opacity(0.15)
     }
 
-    // MARK: Type — SF Pro Rounded for display warmth.
+    // MARK: Typography
+    /// Editorial serif headlines paired with native system sans for controls and metadata.
     static func display(_ size: CGFloat, _ weight: Font.Weight = .bold) -> Font {
-        .system(size: size, weight: weight, design: .rounded)
+        .system(size: size, weight: weight, design: .serif)
+    }
+    static func label(_ size: CGFloat = 10) -> Font {
+        .system(size: size, weight: .semibold, design: .monospaced)
     }
 
     // MARK: Metrics
-    static let cardRadius: CGFloat = 14
+    static let cardRadius: CGFloat = 11
     static let cardPadding: CGFloat = 14
-    static let gutter: CGFloat = 16
+    static let gutter: CGFloat = 18
 
-    // MARK: Cover palette
-    /// Curated two-stop gradients for generated course covers. Warm, editorial,
-    /// legible under white monogram text. Chosen deterministically per course.
+    // MARK: Printed map pigments
+    /// Quiet, field-guide pigments used for generated course jackets.
     static let coverGradients: [[Color]] = [
-        [Color(red: 0.90, green: 0.45, blue: 0.20), Color(red: 0.76, green: 0.24, blue: 0.22)], // ember
-        [Color(red: 0.86, green: 0.58, blue: 0.19), Color(red: 0.62, green: 0.33, blue: 0.14)], // amber-oak
-        [Color(red: 0.34, green: 0.46, blue: 0.56), Color(red: 0.18, green: 0.26, blue: 0.36)], // slate
-        [Color(red: 0.40, green: 0.52, blue: 0.38), Color(red: 0.22, green: 0.33, blue: 0.26)], // moss
-        [Color(red: 0.55, green: 0.38, blue: 0.55), Color(red: 0.33, green: 0.22, blue: 0.38)], // plum
-        [Color(red: 0.80, green: 0.50, blue: 0.42), Color(red: 0.56, green: 0.30, blue: 0.34)], // clay
-        [Color(red: 0.28, green: 0.47, blue: 0.50), Color(red: 0.15, green: 0.30, blue: 0.34)], // teal
-        [Color(red: 0.72, green: 0.44, blue: 0.28), Color(red: 0.48, green: 0.26, blue: 0.20)], // terracotta
+        [Color(red: 0.38, green: 0.49, blue: 0.37), Color(red: 0.20, green: 0.32, blue: 0.26)], // pine
+        [Color(red: 0.40, green: 0.53, blue: 0.54), Color(red: 0.22, green: 0.34, blue: 0.36)], // glacial
+        [Color(red: 0.66, green: 0.53, blue: 0.34), Color(red: 0.43, green: 0.34, blue: 0.24)], // ochre
+        [Color(red: 0.62, green: 0.42, blue: 0.33), Color(red: 0.40, green: 0.27, blue: 0.24)], // clay
+        [Color(red: 0.46, green: 0.53, blue: 0.59), Color(red: 0.27, green: 0.35, blue: 0.42)], // slate
+        [Color(red: 0.53, green: 0.52, blue: 0.39), Color(red: 0.34, green: 0.36, blue: 0.27)], // lichen
+        [Color(red: 0.44, green: 0.53, blue: 0.47), Color(red: 0.26, green: 0.36, blue: 0.32)], // sea pine
+        [Color(red: 0.63, green: 0.48, blue: 0.39), Color(red: 0.40, green: 0.31, blue: 0.28)], // sandstone
     ]
 
-    /// A stable index into `coverGradients` for a course, derived from its name
-    /// so a course always gets the same cover across launches.
+    /// Stable course pigment selection, independent of process hash randomization.
     static func coverIndex(for seed: String) -> Int {
-        var hash: UInt64 = 1469598103934665603 // FNV-1a
+        var hash: UInt64 = 1469598103934665603
         for byte in seed.utf8 { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
         return Int(hash % UInt64(coverGradients.count))
+    }
+}
+
+/// Fine contour lines give generated covers a restrained cartographic texture.
+/// The path is deterministic per course, so jackets remain visually stable.
+struct AtlasContourLines: View {
+    let seed: String
+    var color: Color = .white
+    var opacity: Double = 0.24
+
+    var body: some View {
+        GeometryReader { geometry in
+            Canvas { context, size in
+                guard size.width > 0, size.height > 0 else { return }
+                var hash: UInt64 = 1469598103934665603
+                for byte in seed.utf8 { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
+                let center = CGPoint(
+                    x: size.width * (0.18 + CGFloat(hash % 58) / 100),
+                    y: size.height * (0.12 + CGFloat((hash >> 8) % 70) / 100)
+                )
+                let scale = min(size.width, size.height)
+                let phase = Double((hash >> 16) % 628) / 100
+                let steps = 84
+                for ring in 0..<13 {
+                    let baseRadius = scale * (0.11 + CGFloat(ring) * 0.073)
+                    var path = Path()
+                    for step in 0...steps {
+                        let angle = Double(step) / Double(steps) * .pi * 2
+                        let wave = 1 + 0.075 * sin(angle * 3 + phase) + 0.035 * cos(angle * 5 - phase * 0.7)
+                        let radius = baseRadius * wave
+                        let point = CGPoint(x: center.x + CGFloat(cos(angle) * radius),
+                                            y: center.y + CGFloat(sin(angle) * radius))
+                        if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
+                    }
+                    let emphasis = ring.isMultiple(of: 4) ? 1.0 : 0.62
+                    context.stroke(path, with: .color(color.opacity(opacity * emphasis)), lineWidth: 0.8)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -70,6 +126,7 @@ struct ProgressRing: View {
     var lineWidth: CGFloat = 3.5
     var showsLabel = true
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var complete: Bool { fraction >= 0.999 }
 
@@ -80,16 +137,16 @@ struct ProgressRing: View {
             Circle()
                 .trim(from: 0, to: max(0.001, fraction))
                 .stroke(
-                    complete ? Theme.done : Theme.accent,
+                    complete ? Theme.doneColor(scheme) : Theme.accentColor(scheme),
                     style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
                 )
                 .rotationEffect(.degrees(-90))
-                .animation(.easeInOut(duration: 0.45), value: fraction)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: fraction)
             if showsLabel {
                 if complete {
                     Image(systemName: "checkmark")
                         .font(.system(size: size * 0.4, weight: .bold))
-                        .foregroundStyle(Theme.done)
+                        .foregroundStyle(Theme.doneText(scheme))
                 } else if fraction > 0 {
                     Text("\(Int(fraction * 100))")
                         .font(Theme.display(size * 0.32, .bold))
@@ -107,15 +164,16 @@ struct ProgressRing: View {
 struct ProgressBar: View {
     var fraction: Double
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 Capsule().fill(Theme.hairline(scheme))
                 Capsule()
-                    .fill(fraction >= 0.999 ? Theme.done : Theme.accent)
+                    .fill(fraction >= 0.999 ? Theme.doneColor(scheme) : Theme.accentColor(scheme))
                     .frame(width: max(0, geo.size.width * min(1, fraction)))
-                    .animation(.easeInOut(duration: 0.4), value: fraction)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.4), value: fraction)
             }
         }
         .frame(height: 4)
@@ -126,14 +184,17 @@ struct ProgressBar: View {
 struct Chip: View {
     var text: String
     var systemImage: String?
-    var tint: Color = Theme.accent
+    var tint: Color?
     @Environment(\.colorScheme) private var scheme
 
-    init(_ text: String, systemImage: String? = nil, tint: Color = Theme.accent) {
+    init(_ text: String, systemImage: String? = nil, tint: Color? = nil) {
         self.text = text
         self.systemImage = systemImage
         self.tint = tint
     }
+
+    private var ink: Color { tint ?? Theme.accentText(scheme) }
+    private var wash: Color { (tint ?? Theme.accentColor(scheme)).opacity(scheme == .dark ? 0.22 : 0.13) }
 
     var body: some View {
         HStack(spacing: 4) {
@@ -141,8 +202,8 @@ struct Chip: View {
             Text(text).font(.system(size: 11, weight: .semibold))
         }
         .padding(.horizontal, 8).padding(.vertical, 3)
-        .background(tint.opacity(scheme == .dark ? 0.22 : 0.14), in: Capsule())
-        .foregroundStyle(tint)
+        .background(wash, in: Capsule())
+        .foregroundStyle(ink)
     }
 }
 
@@ -161,13 +222,14 @@ extension Duration {
 struct DisclosureChevron: View {
     var isOpen: Bool
     var size: CGFloat = 10
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Image(systemName: "chevron.right")
             .font(.system(size: size, weight: .bold))
             .foregroundStyle(.tertiary)
             .rotationEffect(.degrees(isOpen ? 90 : 0))
-            .animation(.easeInOut(duration: 0.18), value: isOpen)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: isOpen)
     }
 }
 
@@ -190,7 +252,7 @@ struct SegmentedProgressBar: View {
                     ZStack(alignment: .leading) {
                         Capsule().fill(Theme.hairline(scheme))
                         Capsule()
-                            .fill(seg.isComplete ? Theme.done : Theme.accent)
+                            .fill(seg.isComplete ? Theme.doneColor(scheme) : Theme.accentColor(scheme))
                             .frame(width: max(0, width * CGFloat(min(1, seg.fraction))))
                             .animation(.easeInOut(duration: 0.35), value: seg.fraction)
                     }

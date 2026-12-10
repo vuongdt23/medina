@@ -25,6 +25,11 @@ public final class SeekPreviewController {
     private var requestGeneration = 0
     private var activeTask: Task<Void, Never>?
     private var activeToken: UUID?
+    private var reportedRequestBuckets: Set<Int> = []
+    private var reportedFailures: Set<String> = []
+    private var failureBucketsByCause: [String: Set<Int>] = [:]
+    private var failureCount = 0
+    private var suppressedFailureCount = 0
 
     public convenience init(cacheLimit: Int = 60) {
         self.init(cacheLimit: cacheLimit, thumbnailFactory: Self.defaultFactory)
@@ -36,8 +41,10 @@ public final class SeekPreviewController {
     }
 
     public func load(url: URL) {
+        flushFailureSummary()
         sourceRevision += 1
         sourceURL = url
+        reportedRequestBuckets.removeAll(keepingCapacity: true)
         desiredTime = nil
         imageData = nil
         imageTime = nil
@@ -45,11 +52,12 @@ public final class SeekPreviewController {
         cache.removeAll(keepingCapacity: true)
         recency.removeAll(keepingCapacity: true)
         activeTask?.cancel()
+        onDiagnostic?(false, "Seek preview source loaded revision=\(sourceRevision) source=\(Self.safeSourceDescription(url)) generatorSize=440x248 preferredTransform=true")
         do { decoder = try factory(url) }
         catch {
             decoder = nil
             lastError = error.localizedDescription
-            onDiagnostic?(false, "Seek preview initialization failed: \(error.localizedDescription)")
+            onDiagnostic?(false, "Seek preview initialization failed source=\(Self.safeSourceDescription(url)) error=\(Self.diagnosticDescription(for: error))")
         }
     }
 
@@ -81,10 +89,12 @@ public final class SeekPreviewController {
     }
 
     public func unload() {
+        flushFailureSummary()
         dismiss()
         sourceRevision += 1
         sourceURL = nil
         decoder = nil
+        reportedRequestBuckets.removeAll(keepingCapacity: true)
         cache.removeAll()
         recency.removeAll()
     }
@@ -95,29 +105,38 @@ public final class SeekPreviewController {
         let revision = sourceRevision
         activeToken = token
         let requestVersion = requestGeneration
+        let startedAt = ProcessInfo.processInfo.systemUptime
+        if reportedRequestBuckets.insert(bucket).inserted {
+            onDiagnostic?(true, "Seek preview request started revision=\(revision) time=\(bucket)s source=\(sourceURL.map(Self.safeSourceDescription) ?? "unknown")")
+        }
         activeTask = Task { [weak self] in
             do {
                 let data = try await decoder(Double(bucket))
-                self?.finish(token: token, revision: revision, bucket: bucket, requestVersion: requestVersion, data: data, error: nil)
+                let elapsedMilliseconds = Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000)
+                self?.finish(token: token, revision: revision, bucket: bucket, requestVersion: requestVersion, data: data,
+                             error: nil, elapsedMilliseconds: elapsedMilliseconds)
             } catch {
-                self?.finish(token: token, revision: revision, bucket: bucket, requestVersion: requestVersion, data: nil, error: error)
+                let elapsedMilliseconds = Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000)
+                self?.finish(token: token, revision: revision, bucket: bucket, requestVersion: requestVersion, data: nil,
+                             error: error, elapsedMilliseconds: elapsedMilliseconds)
             }
         }
     }
 
-    private func finish(token: UUID, revision: Int, bucket: Int, requestVersion: Int, data: Data?, error: Error?) {
+    private func finish(token: UUID, revision: Int, bucket: Int, requestVersion: Int, data: Data?, error: Error?, elapsedMilliseconds: Int) {
         guard activeToken == token else { return }
         activeToken = nil
         activeTask = nil
         if revision == sourceRevision, let data {
             insert(data, at: bucket)
+            onDiagnostic?(true, "Seek preview decoded revision=\(revision) time=\(bucket)s elapsed=\(elapsedMilliseconds)ms bytes=\(data.count)")
             if desiredTime == bucket {
                 imageData = data
                 imageTime = bucket
                 lastError = nil
             }
         } else if revision == sourceRevision, let error {
-            onDiagnostic?(false, "Seek preview failed at \(bucket)s: \(error.localizedDescription)")
+            recordFailure(error, bucket: bucket, elapsedMilliseconds: elapsedMilliseconds)
             if desiredTime == bucket {
                 lastError = error.localizedDescription
                 if requestGeneration == requestVersion { desiredTime = nil }
@@ -126,6 +145,67 @@ public final class SeekPreviewController {
         if let pending = desiredTime, cache[pending] == nil {
             start(pending)
         }
+    }
+
+    private func recordFailure(_ error: Error, bucket: Int, elapsedMilliseconds: Int) {
+        let nsError = error as NSError
+        let cause = "\(nsError.domain)(\(nsError.code))"
+        let details = Self.diagnosticDescription(for: error)
+        let key = "\(bucket)|\(details)"
+        failureCount += 1
+        failureBucketsByCause[cause, default: []].insert(bucket)
+        guard reportedFailures.insert(key).inserted else {
+            suppressedFailureCount += 1
+            return
+        }
+        let source = sourceURL.map(Self.safeSourceDescription) ?? "unknown"
+        onDiagnostic?(false, "Seek preview failed revision=\(sourceRevision) time=\(bucket)s elapsed=\(elapsedMilliseconds)ms source=\(source) error=\(details)")
+    }
+
+    private func flushFailureSummary() {
+        guard failureCount > 0 else { return }
+        let causes = failureBucketsByCause.keys.sorted().map { cause in
+            "\(cause):\(failureBucketsByCause[cause]?.count ?? 0) buckets"
+        }.joined(separator: ",")
+        let source = sourceURL.map(Self.safeSourceDescription) ?? "unknown"
+        onDiagnostic?(false, "Seek preview failure summary source=\(source) attempts=\(failureCount) uniqueFailures=\(reportedFailures.count) suppressedRepeats=\(suppressedFailureCount) causes=[\(causes)]")
+        reportedFailures.removeAll(keepingCapacity: true)
+        failureBucketsByCause.removeAll(keepingCapacity: true)
+        failureCount = 0
+        suppressedFailureCount = 0
+    }
+
+    private static func safeSourceDescription(_ url: URL) -> String {
+        if url.isFileURL { return "file://local ext=\(url.pathExtension.isEmpty ? "none" : url.pathExtension.lowercased())" }
+        let scheme = url.scheme?.lowercased() ?? "unknown"
+        let host = url.host ?? "unknown"
+        let ext = url.pathExtension.isEmpty ? "none" : url.pathExtension.lowercased()
+        return "\(scheme)://\(host) ext=\(ext)"
+    }
+
+    private static func diagnosticDescription(for error: Error) -> String {
+        var components: [String] = []
+        var current: NSError? = error as NSError
+        var depth = 0
+        while let item = current, depth < 4 {
+            var component = "\(item.domain)(\(item.code)): \(redactURLs(item.localizedDescription))"
+            if let reason = item.localizedFailureReason, !reason.isEmpty {
+                component += "; reason=\(redactURLs(reason))"
+            }
+            if let suggestion = item.localizedRecoverySuggestion, !suggestion.isEmpty {
+                component += "; recovery=\(redactURLs(suggestion))"
+            }
+            components.append(component)
+            let underlying = item.userInfo[NSUnderlyingErrorKey] as? NSError
+            if underlying === item { break }
+            current = underlying
+            depth += 1
+        }
+        return components.joined(separator: " <- ")
+    }
+
+    private static func redactURLs(_ text: String) -> String {
+        text.replacingOccurrences(of: #"https?://[^\s"<>]+"#, with: "<redacted-url>", options: .regularExpression)
     }
 
     private func insert(_ data: Data, at bucket: Int) {

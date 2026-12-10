@@ -474,13 +474,18 @@ func percent(completed, total int) int {
 
 func courseSummary(items []scanner.Item, courseID string, records []sqlite.LessonProgress) map[string]int {
 	ids := lessonIDsUnder(items, courseID)
-	completed := 0
+	completed, started := 0, 0
 	for _, record := range records {
-		if ids[record.ItemID] && record.Completed {
-			completed++
+		if ids[record.ItemID] {
+			if record.Completed {
+				completed++
+			}
+			if record.Completed || record.PositionSeconds > 0 {
+				started++
+			}
 		}
 	}
-	return map[string]int{"completedCount": completed, "totalCount": len(ids), "percent": percent(completed, len(ids))}
+	return map[string]int{"completedCount": completed, "totalCount": len(ids), "percent": percent(completed, len(ids)), "startedCount": started}
 }
 
 func (s *Server) thumbnail(w http.ResponseWriter, r *http.Request) {
@@ -850,7 +855,7 @@ func (s *Server) courseProgress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lessons := map[string]any{}
-	completedCount := 0
+	completedCount, startedCount := 0, 0
 	for _, p := range records {
 		if !lessonIDs[p.ItemID] {
 			continue
@@ -859,12 +864,16 @@ func (s *Server) courseProgress(w http.ResponseWriter, r *http.Request) {
 		if p.Completed {
 			completedCount++
 		}
+		if p.Completed || p.PositionSeconds > 0 {
+			startedCount++
+		}
 	}
 	writeJSON(w, 200, map[string]any{
 		"lessons":        lessons,
 		"completedCount": completedCount,
 		"totalCount":     len(lessonIDs),
 		"percent":        percent(completedCount, len(lessonIDs)),
+		"startedCount":   startedCount,
 	})
 }
 func (s *Server) preview(w http.ResponseWriter, r *http.Request) {

@@ -117,6 +117,7 @@ enum AppLogLevel: String, CaseIterable, Identifiable, Comparable {
 
 struct AppSettingsView: View {
     @Bindable var settings: AppSettings
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Form {
@@ -165,6 +166,9 @@ struct AppSettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .background(Theme.canvas(scheme))
+        .tint(Theme.accentColor(scheme))
         .padding(20)
         .frame(width: 500, height: 560)
     }

@@ -139,6 +139,19 @@ final class MedinaCoreTests: XCTestCase {
         XCTAssertEqual(flagged.fraction, 1)
     }
 
+    func testMarkingLessonCompletePreservesSavedPlaybackProgress() {
+        let saved = LessonProgress(itemId: "lesson", positionSeconds: 42.5,
+                                   durationSeconds: 100, updatedAt: "2026-01-01T00:00:00Z")
+
+        let completed = saved.markingCompleted()
+
+        XCTAssertTrue(completed.completed)
+        XCTAssertEqual(completed.positionSeconds, 42.5)
+        XCTAssertEqual(completed.durationSeconds, 100)
+        XCTAssertEqual(completed.updatedAt, "2026-01-01T00:00:00Z")
+        XCTAssertFalse(saved.completed, "marking a copy must not mutate the stored record")
+    }
+
     func testCourseSearchRecentAndThumbnailFieldsDecode() throws {
         let course = try JSONDecoder().decode(Course.self, from: #"{"id":"course","title":"Course","thumbnailUrl":"/thumb","progress":{"completedCount":3,"totalCount":4,"percent":75}}"#.data(using: .utf8)!)
         XCTAssertEqual(course.thumbnailUrl, "/thumb")
@@ -237,6 +250,49 @@ final class MedinaCoreTests: XCTestCase {
         XCTAssertEqual(CourseTree.resumeTarget(in: root, progress: allDone)?.id, "one",
                        "a finished course resumes at the first lesson")
         XCTAssertNil(CourseTree.resumeTarget(in: TreeNode(id: "empty", type: "course", title: "Empty"), progress: .empty))
+    }
+
+    func testResumeTargetOrdersFractionalTimestampsChronologically() {
+        let wholeSecond = TreeNode(id: "whole", type: "lesson", title: "Whole second", position: 0)
+        let fractionalSecond = TreeNode(id: "fraction", type: "lesson", title: "Fractional second", position: 1)
+        let root = TreeNode(id: "course", type: "course", title: "Course", lessons: [wholeSecond, fractionalSecond])
+        let progress = CourseProgress(lessons: [
+            "whole": LessonProgress(itemId: "whole", positionSeconds: 10, durationSeconds: 100,
+                                     updatedAt: "2026-01-01T00:00:00Z"),
+            "fraction": LessonProgress(itemId: "fraction", positionSeconds: 10, durationSeconds: 100,
+                                        updatedAt: "2026-01-01T00:00:00.100000000Z"),
+        ], completedCount: 0, totalCount: 2)
+
+        XCTAssertEqual(CourseTree.resumeTarget(in: root, progress: progress)?.id, "fraction")
+    }
+
+    func testPlaybackTargetOnOpenUsesFirstPlayableLessonWithoutProgress() {
+        let unavailable = TreeNode(id: "unavailable", type: "lesson", title: "Unavailable", position: 0)
+        let video = TreeNode(id: "video", type: "lesson", title: "Video", position: 1,
+                             streamUrl: "/api/v1/lessons/video/stream")
+        let root = TreeNode(id: "course", type: "course", title: "Course", lessons: [unavailable, video])
+
+        XCTAssertEqual(CourseTree.playbackTargetOnOpen(in: root, progress: .empty)?.id, "video")
+    }
+
+    func testPlaybackTargetOnOpenResumesLatestPlayableLesson() {
+        let first = TreeNode(id: "first", type: "lesson", title: "First", position: 0,
+                             streamUrl: "/api/v1/lessons/first/stream")
+        let unavailable = TreeNode(id: "unavailable", type: "lesson", title: "Unavailable", position: 1)
+        let latestPlayable = TreeNode(id: "latest", type: "lesson", title: "Latest", position: 2,
+                                      streamUrl: "/api/v1/lessons/latest/stream")
+        let root = TreeNode(id: "course", type: "course", title: "Course",
+                            lessons: [first, unavailable, latestPlayable])
+        let progress = CourseProgress(lessons: [
+            "first": LessonProgress(itemId: "first", positionSeconds: 10, durationSeconds: 100,
+                                    updatedAt: "2026-01-01T00:00:00Z"),
+            "unavailable": LessonProgress(itemId: "unavailable", positionSeconds: 10, durationSeconds: 100,
+                                          updatedAt: "2026-03-01T00:00:00Z"),
+            "latest": LessonProgress(itemId: "latest", positionSeconds: 10, durationSeconds: 100,
+                                     updatedAt: "2026-02-01T00:00:00Z"),
+        ], completedCount: 0, totalCount: 3)
+
+        XCTAssertEqual(CourseTree.playbackTargetOnOpen(in: root, progress: progress)?.id, "latest")
     }
 
     func testResourceAssetsExcludeSubtitles() {

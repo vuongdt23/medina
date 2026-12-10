@@ -165,7 +165,7 @@ paths:
         '200': { description: Configured libraries }
   /libraries/{libraryID}/courses:
     get:
-      description: Course entries include derived per-profile progress and a thumbnailUrl when available. X-Medina-Profile is optional.
+      description: Course entries include per-profile progress and a thumbnailUrl when available. The progress.startedCount field counts lessons with nonzero saved playback or completion and is present when progress is available. X-Medina-Profile is optional.
       parameters:
         - in: path
           name: libraryID
@@ -179,7 +179,7 @@ paths:
         '200': { description: Courses }
   /courses/{courseID}:
     get:
-      description: Course metadata includes per-profile progress and thumbnailUrl when available. X-Medina-Profile is optional.
+      description: Course metadata includes per-profile progress and thumbnailUrl when available. The progress.startedCount field counts lessons with nonzero saved playback or completion and is present when progress is available. X-Medina-Profile is optional.
       parameters:
         - in: path
           name: courseID
@@ -203,7 +203,7 @@ paths:
   /courses/{courseID}/progress:
     get:
       summary: Aggregate lesson progress for a course
-      description: Per-profile playback progress for every lesson beneath the course. The response includes completedCount, totalCount, and percent. Requires an X-Medina-Profile header identifying the client; the server has no user accounts.
+      description: Per-profile playback progress for every lesson beneath the course. The response includes completedCount, totalCount, percent, and startedCount (lessons with nonzero saved playback or completion). Requires an X-Medina-Profile header identifying the client; the server has no user accounts.
       parameters:
         - in: path
           name: courseID
@@ -234,6 +234,7 @@ paths:
                   completedCount: { type: integer }
                   totalCount: { type: integer }
                   percent: { type: integer, minimum: 0, maximum: 100 }
+                  startedCount: { type: integer, minimum: 0, description: Lessons with nonzero saved playback or completion }
         '400': { description: Missing X-Medina-Profile header }
         '404': { description: Course not found }
   /lessons/{itemID}/progress:

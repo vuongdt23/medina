@@ -9,6 +9,12 @@ struct LibraryHome: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var searchFocused: Bool
+    @FocusState private var focusedSearchResultID: String?
+    @State private var catalogFilter: LibraryFilter = .all
+    @State private var catalogSort: LibrarySort = .libraryOrder
+    @State private var usesListLayout = true
+    @State private var restoreSearchFocus = false
+    @State private var showsAllRecentItems = false
 
     private var query: String {
         model.courseSearch.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -17,7 +23,10 @@ struct LibraryHome: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider().overlay(Theme.hairline(scheme))
+            Theme.hairline(scheme).frame(height: 1)
+            if model.connectionFailed {
+                offlineNotice
+            }
             pageBody
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -31,6 +40,102 @@ struct LibraryHome: View {
                 searchFocused = true
             }
         }
+        .task(id: model.origin) { restoreCatalogPreferences() }
+        .onChange(of: catalogFilter) { _, value in saveCatalogPreference(value.rawValue, key: "filter") }
+        .onChange(of: catalogSort) { _, value in saveCatalogPreference(value.rawValue, key: "sort") }
+        .onChange(of: usesListLayout) { _, value in saveCatalogPreference(value ? "list" : "grid", key: "layout") }
+        .onChange(of: model.courseSearch) { _, _ in focusedSearchResultID = nil }
+        .onChange(of: model.courses) { _, courses in
+            guard !courses.isEmpty, !hasReliableProgressSummary else { return }
+            catalogFilter = .all
+            if catalogSort == .progress { catalogSort = .libraryOrder }
+        }
+        .onChange(of: model.recentItems) { _, _ in showsAllRecentItems = false }
+        .onChange(of: model.route) { oldRoute, newRoute in
+            if oldRoute == .library, newRoute != .library {
+                restoreSearchFocus = searchFocused
+                searchFocused = false
+            } else if oldRoute != .library, newRoute == .library, restoreSearchFocus {
+                searchFocused = true
+                restoreSearchFocus = false
+            }
+        }
+    }
+
+    private var hasReliableProgressSummary: Bool {
+        !model.courses.isEmpty && model.courses.allSatisfy { $0.progress?.startedCount != nil }
+    }
+
+    private var catalogCourses: [Course] {
+        LibraryCatalog.courses(
+            model.courses,
+            filter: catalogFilter,
+            sort: catalogSort,
+            recentCourseIDs: Set(model.recentItems.map(\.courseId))
+        )
+    }
+
+    private var preferencePrefix: String {
+        "medina.catalog.\(model.origin.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+    }
+
+    private func restoreCatalogPreferences() {
+        let defaults = UserDefaults.standard
+        catalogFilter = LibraryFilter(rawValue: defaults.string(forKey: "\(preferencePrefix).filter") ?? "") ?? .all
+        catalogSort = LibrarySort(rawValue: defaults.string(forKey: "\(preferencePrefix).sort") ?? "") ?? .libraryOrder
+        let savedLayout = defaults.string(forKey: "\(preferencePrefix).layout")
+        usesListLayout = savedLayout.map { $0 == "list" } ?? true
+        if !model.courses.isEmpty && !hasReliableProgressSummary {
+            catalogFilter = .all
+            if catalogSort == .progress { catalogSort = .libraryOrder }
+        }
+    }
+
+    private func saveCatalogPreference(_ value: String, key: String) {
+        UserDefaults.standard.set(value, forKey: "\(preferencePrefix).\(key)")
+    }
+
+    private var offlineNotice: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "wifi.slash")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Can’t reach your Medina server")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Text(model.courses.isEmpty
+                     ? "No saved library information is available yet. Connect to browse courses."
+                     : "Showing saved library information. Playback requires the server.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 4)
+            if model.isWorking {
+                ProgressView().controlSize(.small)
+                    .accessibilityLabel("Connecting")
+            } else {
+                Button {
+                    Task { await model.connect() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Try connecting again")
+                .accessibilityLabel("Try connecting again")
+            }
+            Button("Server Settings") { model.showConnectionSheet = true }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(Theme.card(scheme), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 22)
+        .padding(.top, 12)
+        .accessibilityElement(children: .contain)
     }
 
     // MARK: Header
@@ -38,18 +143,26 @@ struct LibraryHome: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                Image(systemName: "books.vertical.fill")
-                    .font(.system(size: 22))
-                    .foregroundStyle(Theme.accent)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(model.libraries.first?.name ?? "Library")
-                        .font(Theme.display(22, .bold))
-                        .lineLimit(1)
-                    Text("\(model.courses.count) courses")
-                        .font(.system(size: 12))
+                Image(systemName: "map.fill")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(Theme.accentText(scheme))
+                    .frame(width: 38, height: 38)
+                    .background(Theme.cardSelected(scheme), in: RoundedRectangle(cornerRadius: 9))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("MEDINA  /  FIELD LIBRARY")
+                        .font(Theme.label(9))
+                        .tracking(1.1)
                         .foregroundStyle(.secondary)
+                    Text(model.libraries.first?.name ?? "Library")
+                        .font(Theme.display(22, .semibold))
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 8)
+                Text("\(model.courses.count) COURSES")
+                    .font(Theme.label(9))
+                    .tracking(0.4)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 connectionControls
             }
             searchField
@@ -57,57 +170,57 @@ struct LibraryHome: View {
         .padding(.horizontal, 22)
         .padding(.top, 16)
         .padding(.bottom, 14)
-        .background(Theme.card(scheme))
+        .background(Theme.canvas(scheme))
         .accessibilityElement(children: .contain)
     }
 
     private var connectionControls: some View {
-        HStack(spacing: 11) {
-            SettingsLink {
-                Image(systemName: "gearshape")
+        Menu {
+            Section("Medina server") {
+                Label(model.connectionMessage, systemImage: isConnected ? "checkmark.circle" : "wifi.slash")
+                    .lineLimit(2)
+                if model.status?.state == "scanning" {
+                    Label("Scanning · \(model.status?.progress?.entriesVisited ?? 0) entries visited",
+                          systemImage: "arrow.triangle.2.circlepath")
+                }
+                Button("Reconnect", systemImage: "arrow.clockwise") {
+                    Task { await model.connect() }
+                }
+                .disabled(model.isWorking)
+                Button("Rescan library", systemImage: "arrow.triangle.2.circlepath") {
+                    Task { await model.rescan() }
+                }
+                .disabled(model.isWorking || model.currentClient == nil)
+                Button("Server settings…", systemImage: "server.rack") {
+                    model.showConnectionSheet = true
+                }
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .help("Open Medina settings")
-            .accessibilityLabel("Settings")
-
-            HStack(spacing: 6) {
+            Divider()
+            SettingsLink { Label("Settings…", systemImage: "gearshape") }
+        } label: {
+            HStack(spacing: 7) {
                 Circle()
-                    .fill(isConnected ? Theme.done : Color.orange)
+                    .fill(isConnected ? Theme.doneColor(scheme) : Color.orange)
                     .frame(width: 7, height: 7)
                     .accessibilityHidden(true)
-                ViewThatFits(in: .horizontal) {
-                    Text(model.connectionMessage)
-                    Text(isConnected ? "Connected" : "Offline")
-                }
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                if model.status?.state == "scanning" {
-                    ProgressView().controlSize(.small).scaleEffect(0.7)
-                }
+                Text(model.status?.state == "scanning" ? "Scanning" : (isConnected ? "Connected" : "Offline"))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Server status")
-            .accessibilityValue(model.connectionMessage)
-            .help(model.connectionMessage)
-
-            Button { model.showConnectionSheet = true } label: {
-                Image(systemName: "server.rack")
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .help("Server settings")
-            .accessibilityLabel("Server settings")
-
-            Button { Task { await model.rescan() } } label: {
-                Image(systemName: "arrow.clockwise")
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .help("Rescan library")
-            .accessibilityLabel("Rescan library")
+            .padding(.horizontal, 9)
+            .frame(minHeight: 34)
+            .background(Theme.canvas(scheme), in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(RoundedRectangle(cornerRadius: 8))
         }
+        .menuStyle(.borderlessButton)
+        .accessibilityLabel("Server and connection options")
+        .accessibilityValue(model.connectionMessage)
+        .help("Server status and maintenance")
     }
 
     private var isConnected: Bool {
@@ -193,61 +306,174 @@ struct LibraryHome: View {
 
     private var continueSkeleton: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("Continue Watching", subtitle: "Loading recent lessons…")
-            HStack(spacing: 14) {
-                ForEach(0..<3, id: \.self) { _ in
-                    RoundedRectangle(cornerRadius: Theme.cardRadius)
-                        .fill(Theme.card(scheme))
-                        .frame(width: 270, height: 150)
-                        .overlay(ProgressView().controlSize(.small))
-                }
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Loading Continue Watching")
+            sectionTitle("Continue learning", subtitle: "Loading recent lessons…")
+            RoundedRectangle(cornerRadius: Theme.cardRadius)
+                .fill(Theme.card(scheme))
+                .frame(width: 480, height: 220)
+                .overlay(ProgressView().controlSize(.small))
+                .accessibilityLabel("Loading your recent lesson")
         }
     }
 
     private var continueWatching: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("Continue Watching", subtitle: model.recentMessage)
-                .accessibilityAddTraits(.isHeader)
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 14) {
-                    ForEach(model.recentItems) { item in
-                        ContinueWatchingCard(item: item, client: model.currentClient) {
-                            Task { await model.openRecent(item) }
+        VStack(alignment: .leading, spacing: 13) {
+            HStack(alignment: .lastTextBaseline, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("PICK UP WHERE YOU LEFT OFF")
+                        .font(Theme.label(9))
+                        .tracking(1.4)
+                        .foregroundStyle(Theme.accentText(scheme))
+                    Text("Continue learning")
+                        .font(Theme.display(22, .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                }
+                Spacer()
+                if let recentMessage = model.recentMessage {
+                    Text(recentMessage)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.trailing)
+                }
+            }
+
+            if let latest = model.recentItems.first {
+                if model.recentItems.count == 1 {
+                    ResumeLessonSpotlight(item: latest, client: model.currentClient) {
+                        Task { await model.openRecent(latest) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: 14) {
+                            ResumeLessonSpotlight(item: latest, client: model.currentClient) {
+                                Task { await model.openRecent(latest) }
+                            }
+                            .frame(minWidth: 420, maxWidth: .infinity)
+                            recentLessonRail(usesInternalScroll: true).frame(width: 258)
+                        }
+                        .frame(height: 246)
+
+                        VStack(alignment: .leading, spacing: 13) {
+                            ResumeLessonSpotlight(item: latest, client: model.currentClient) {
+                                Task { await model.openRecent(latest) }
+                            }
+                            .frame(maxWidth: .infinity)
+                            recentLessonRail(usesInternalScroll: false)
                         }
                     }
                 }
-                .padding(.bottom, 5)
             }
-            .scrollIndicators(.hidden)
         }
         .accessibilityIdentifier("library.continue-watching")
     }
 
+    @ViewBuilder private func recentLessonRail(usesInternalScroll: Bool) -> some View {
+        let additionalItems = Array(model.recentItems.dropFirst())
+        let visibleItems = showsAllRecentItems ? additionalItems : Array(additionalItems.prefix(3))
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text("ALSO IN PROGRESS")
+                    .font(Theme.label(9))
+                    .tracking(1)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(String(format: "%02d", additionalItems.count))
+                    .font(Theme.label(9))
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
+            }
+            if showsAllRecentItems && usesInternalScroll {
+                ScrollView(.vertical) {
+                    LazyVStack(spacing: 2) {
+                        ForEach(additionalItems) { item in
+                            RecentLessonRow(item: item, client: model.currentClient) {
+                                Task { await model.openRecent(item) }
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 180)
+                .scrollIndicators(.automatic)
+            } else {
+                ForEach(visibleItems) { item in
+                    RecentLessonRow(item: item, client: model.currentClient) {
+                        Task { await model.openRecent(item) }
+                    }
+                }
+            }
+            if additionalItems.count > 3 {
+                Button(showsAllRecentItems ? "Show fewer" : "Show all \(additionalItems.count) lessons") {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                        showsAllRecentItems.toggle()
+                    }
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Theme.accentText(scheme))
+                .padding(.top, 1)
+                .accessibilityHint(showsAllRecentItems ? "Collapse the recent lesson list" : "Expand the recent lesson list")
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(Theme.card(scheme), in: RoundedRectangle(cornerRadius: Theme.cardRadius))
+        .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius).stroke(Theme.hairline(scheme)))
+    }
+
     @ViewBuilder private var courseCatalog: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("All Courses", subtitle: "\(model.courses.count) available")
-                .accessibilityAddTraits(.isHeader)
+            HStack(alignment: .lastTextBaseline) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("THE INDEX")
+                        .font(Theme.label(9))
+                        .tracking(1.5)
+                        .foregroundStyle(Theme.accentText(scheme))
+                    Text("All courses")
+                        .font(Theme.display(24, .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                }
+                Spacer()
+                Text(String(format: "%02d  /  %02d", catalogCourses.count, model.courses.count))
+                    .font(Theme.label(10))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            catalogControls
             if model.courses.isEmpty {
                 ContentUnavailableView("No courses indexed yet", systemImage: "tray",
                                        description: Text("Connect to a server with indexed course content, or rescan the library."))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 54)
+            } else if catalogCourses.isEmpty {
+                ContentUnavailableView("No courses match this filter", systemImage: "line.3.horizontal.decrease",
+                                       description: Text("Choose All to see the full library."))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 36)
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 210, maximum: 300), spacing: 18)], spacing: 18) {
-                    ForEach(Array(model.courses.enumerated()), id: \.element.id) { index, course in
-                        CourseCover(
-                            course: course,
-                            isLastOpened: course.id == model.selectedCourseID,
-                            progress: course.progress,
-                            client: model.currentClient,
-                            onOpen: { Task { await model.openCourse(course) } }
-                        )
-                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.22).delay(Double(min(index, 10)) * 0.015),
-                                   value: model.courses.count)
+                if usesListLayout {
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(catalogCourses.enumerated()), id: \.element.id) { index, course in
+                            CourseListRow(course: course, isLastOpened: course.id == model.selectedCourseID,
+                                          client: model.currentClient) {
+                                Task { await model.openCourse(course) }
+                            }
+                            if index < catalogCourses.count - 1 {
+                                Theme.hairline(scheme).frame(height: 1).padding(.leading, 84)
+                            }
+                        }
+                    }
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 210, maximum: 300), spacing: 16)], spacing: 16) {
+                        ForEach(catalogCourses) { course in
+                            CourseCover(
+                                course: course,
+                                isLastOpened: course.id == model.selectedCourseID,
+                                progress: course.progress,
+                                client: model.currentClient,
+                                onOpen: { Task { await model.openCourse(course) } }
+                            )
+                        }
                     }
                 }
             }
@@ -255,9 +481,52 @@ struct LibraryHome: View {
         .accessibilityIdentifier("library.all-courses")
     }
 
+    private var catalogControls: some View {
+        HStack(spacing: 8) {
+            Picker("Progress filter", selection: $catalogFilter) {
+                ForEach(LibraryFilter.allCases, id: \.rawValue) { filter in
+                    Text(filter.title).tag(filter)
+                        .disabled(filter != .all && !hasReliableProgressSummary)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .help(hasReliableProgressSummary
+                  ? "Filter courses by saved progress"
+                  : "Progress filters are unavailable until this server provides complete course progress data")
+
+            Picker("Sort courses", selection: $catalogSort) {
+                ForEach(LibrarySort.allCases, id: \.rawValue) { sort in
+                    Text(sort.title).tag(sort)
+                        .disabled(sort == .progress && !hasReliableProgressSummary)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .help(hasReliableProgressSummary ? "Sort the course catalog" : "Progress sorting is unavailable")
+
+            Spacer(minLength: 4)
+            Picker("Catalog layout", selection: $usesListLayout) {
+                Image(systemName: "square.grid.2x2").tag(false)
+                Image(systemName: "list.bullet").tag(true)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .frame(width: 76)
+            .accessibilityLabel("Catalog layout")
+        }
+        .font(.system(size: 12))
+    }
+
     private func sectionTitle(_ title: String, subtitle: String?) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title).font(Theme.display(18, .bold))
+        HStack(alignment: .lastTextBaseline, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("YOUR ROUTE")
+                    .font(Theme.label(9))
+                    .tracking(1.4)
+                    .foregroundStyle(Theme.accentText(scheme))
+                Text(title).font(Theme.display(21, .semibold))
+            }
             Spacer()
             if let subtitle, !subtitle.isEmpty {
                 Text(subtitle)
@@ -306,7 +575,10 @@ struct LibraryHome: View {
                 } else {
                     ForEach(searchGroups, id: \.type) { group in
                         SearchResultGroup(type: group.type, items: group.items,
-                                          client: model.currentClient) { result in
+                                          client: model.currentClient,
+                                          query: query,
+                                          focusedSearchResultID: $focusedSearchResultID,
+                                          isRefreshing: model.searchIsLoading) { result in
                             Task { await model.openSearchResult(result) }
                         }
                     }
@@ -316,13 +588,33 @@ struct LibraryHome: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityIdentifier("library.search-results")
+        .onMoveCommand(perform: moveSearchFocus)
+    }
+
+    private func moveSearchFocus(_ direction: MoveCommandDirection) {
+        let forward: Bool
+        switch direction {
+        case .down: forward = true
+        case .up: forward = false
+        default: return
+        }
+        guard !model.searchIsLoading else { return }
+        let currentIndex = model.searchResults.firstIndex {
+            "\($0.type):\($0.id)" == focusedSearchResultID
+        }
+        guard let index = LibraryCatalog.adjacentIndex(
+            currentIndex: currentIndex,
+            count: model.searchResults.count,
+            forward: forward
+        ) else { return }
+        focusedSearchResultID = "\(model.searchResults[index].type):\(model.searchResults[index].id)"
     }
 
     private var resultSummary: String {
         let count = model.searchResults.count
-        if model.searchIsLoading && count > 0 { return "Refreshing \(count) results for “\(query)”…" }
+        if model.searchIsLoading && count > 0 { return "Refreshing — currently showing \(count) results for “\(query)”…" }
         if model.searchIsLoading { return "Searching for “\(query)”…" }
-        return "\(count) \(count == 1 ? "result" : "results") for “\(query)”"
+        return "Showing \(count) \(count == 1 ? "result" : "results") for “\(query)”"
     }
 
     private var searchGroups: [(type: String, items: [SearchResult])] {
@@ -337,72 +629,222 @@ struct LibraryHome: View {
     }
 }
 
-private struct ContinueWatchingCard: View {
+private struct CourseListRow: View {
+    let course: Course
+    let isLastOpened: Bool
+    let client: MedinaAPIClient?
+    let onOpen: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @State private var isHovering = false
+
+    private var gradient: [Color] { Theme.coverGradients[Theme.coverIndex(for: course.title)] }
+
+    var body: some View {
+        Button(action: onOpen) {
+            HStack(spacing: 15) {
+                ZStack {
+                    LinearGradient(colors: gradient, startPoint: .topLeading, endPoint: .bottomTrailing)
+                    AtlasContourLines(seed: course.title, opacity: 0.2)
+                    Text(CourseName.monogram(course.title))
+                        .font(Theme.display(22, .medium))
+                        .foregroundStyle(.white)
+                    ServerThumbnail(path: course.thumbnailUrl, client: client)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
+                }
+                .frame(width: 58, height: 52)
+                .clipShape(RoundedRectangle(cornerRadius: 7))
+                .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 8) {
+                        Text(CourseName.clean(course.title))
+                            .font(Theme.display(15, .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        if isLastOpened {
+                            Text("LAST OPENED")
+                                .font(Theme.label(8))
+                                .tracking(0.5)
+                                .foregroundStyle(Theme.accentText(scheme))
+                        }
+                    }
+                    HStack(spacing: 9) {
+                        Text(courseProgressLabel(course.progress))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        if let progress = course.progress, progress.startedCount != nil, progress.totalCount > 0 {
+                            ProgressBar(fraction: progress.fraction)
+                                .frame(width: 84, height: 4)
+                            Text("\(progress.completedCount)/\(progress.totalCount)")
+                                .font(Theme.label(9))
+                                .monospacedDigit()
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                isLastOpened ? Theme.cardSelected(scheme) : (isHovering ? Theme.card(scheme) : .clear),
+                in: RoundedRectangle(cornerRadius: 8)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .accessibilityLabel(CourseName.clean(course.title))
+        .accessibilityValue(isLastOpened ? "Last opened. \(courseProgressLabel(course.progress))" : courseProgressLabel(course.progress))
+        .accessibilityHint("Open course and resume learning")
+        .help(course.originalName ?? course.title)
+    }
+}
+
+private struct ResumeLessonSpotlight: View {
     let item: RecentProgressItem
     let client: MedinaAPIClient?
     let onResume: () -> Void
     @Environment(\.colorScheme) private var scheme
-    @State private var hovering = false
 
     var body: some View {
         Button(action: onResume) {
-            VStack(alignment: .leading, spacing: 0) {
-                ZStack {
+            HStack(spacing: 0) {
+                ZStack(alignment: .bottomLeading) {
                     LinearGradient(colors: Theme.coverGradients[Theme.coverIndex(for: item.coursePath)],
                                    startPoint: .topLeading, endPoint: .bottomTrailing)
-                    Image(systemName: "play.rectangle.fill")
-                        .font(.system(size: 42))
-                        .foregroundStyle(.white.opacity(0.75))
+                    AtlasContourLines(seed: item.coursePath, opacity: 0.25)
                     ServerThumbnail(path: item.thumbnailUrl, client: client)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .clipped()
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(10)
-                        .background(.black.opacity(0.55), in: Circle())
+                    LinearGradient(colors: [.clear, .black.opacity(0.42)], startPoint: .center, endPoint: .bottom)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("CONTINUE")
+                            .font(Theme.label(8))
+                            .tracking(1.1)
+                            .foregroundStyle(.white.opacity(0.88))
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .background(.black.opacity(0.35), in: Circle())
+                    }
+                    .padding(15)
                 }
-                .frame(height: 88)
+                .frame(width: 188)
                 .clipped()
 
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(item.coursePath.uppercased())
+                        .font(Theme.label(8))
+                        .tracking(1)
+                        .foregroundStyle(Theme.accentText(scheme))
+                        .lineLimit(1)
                     Text(item.title)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .lineLimit(1)
-                    Text(item.coursePath)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    ProgressBar(fraction: item.fraction)
-                    HStack {
-                        Text("Resume")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Theme.accent)
-                        Spacer()
+                        .font(Theme.display(22, .semibold))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .foregroundStyle(.primary)
+                        .padding(.top, 7)
+                    Spacer(minLength: 8)
+                    if item.durationSeconds > 0 {
+                        ProgressBar(fraction: item.fraction)
+                            .padding(.bottom, 6)
+                    }
+                    HStack(alignment: .firstTextBaseline) {
                         Text(timeLabel)
-                            .font(.system(size: 10.5))
+                            .font(Theme.label(9))
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
+                            .lineLimit(1)
+                        Spacer(minLength: 5)
+                        Label("Resume lesson", systemImage: "arrow.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Theme.actionLabel)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(Theme.accentColor(scheme), in: Capsule())
                     }
                 }
-                .padding(11)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 15)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(width: 270)
+            .frame(height: 218)
             .background(Theme.card(scheme))
-            .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius))
-            .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius).stroke(Theme.hairline(scheme)))
-            .shadow(color: .black.opacity(scheme == .dark ? 0.28 : 0.07), radius: hovering ? 10 : 4, y: 3)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.hairline(scheme)))
+            .contentShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
         .accessibilityLabel("Resume \(item.title)")
-        .accessibilityValue("\(Int(item.fraction * 100)) percent complete, \(item.coursePath)")
+        .accessibilityValue("\(Int(item.fraction * 100)) percent played, \(item.coursePath), \(timeLabel)")
+        .help("Resume \(item.title) at \(Duration.lessonLabel(seconds: item.positionSeconds) ?? "the saved position")")
     }
 
     private var timeLabel: String {
-        let elapsed = Duration.lessonLabel(seconds: item.positionSeconds) ?? "0:00"
-        guard let total = Duration.lessonLabel(seconds: item.durationSeconds) else { return elapsed }
-        return "\(elapsed) / \(total)"
+        let elapsed = Duration.lessonLabel(seconds: item.positionSeconds)
+        let total = Duration.lessonLabel(seconds: item.durationSeconds)
+        return switch (elapsed, total) {
+        case let (elapsed?, total?): "\(elapsed) of \(total)"
+        case let (elapsed?, nil): "\(elapsed) watched"
+        case let (nil, total?): "Duration \(total)"
+        case (nil, nil): "Position unavailable"
+        }
+    }
+}
+
+private struct RecentLessonRow: View {
+    let item: RecentProgressItem
+    let client: MedinaAPIClient?
+    let onResume: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Button(action: onResume) {
+            HStack(spacing: 9) {
+                ZStack {
+                    LinearGradient(colors: Theme.coverGradients[Theme.coverIndex(for: item.coursePath)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    AtlasContourLines(seed: item.coursePath, opacity: 0.20)
+                    ServerThumbnail(path: item.thumbnailUrl, client: client)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
+                }
+                .frame(width: 48, height: 42)
+                .clipShape(RoundedRectangle(cornerRadius: 5))
+                .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.title)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .lineLimit(1)
+                    Text(item.coursePath)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    if item.durationSeconds > 0 {
+                        ProgressBar(fraction: item.fraction)
+                    }
+                }
+                Spacer(minLength: 2)
+                Image(systemName: "play.fill")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Theme.accentText(scheme))
+            }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Resume \(item.title)")
+        .accessibilityValue("\(Int(item.fraction * 100)) percent played, \(item.coursePath)")
     }
 }
 
@@ -410,6 +852,9 @@ private struct SearchResultGroup: View {
     let type: String
     let items: [SearchResult]
     let client: MedinaAPIClient?
+    let query: String
+    @FocusState.Binding var focusedSearchResultID: String?
+    let isRefreshing: Bool
     let onOpen: (SearchResult) -> Void
     @Environment(\.colorScheme) private var scheme
 
@@ -420,7 +865,10 @@ private struct SearchResultGroup: View {
                 .accessibilityAddTraits(.isHeader)
             VStack(spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, result in
-                    SearchResultRow(result: result, client: client, onOpen: { onOpen(result) })
+                    SearchResultRow(result: result, client: client, query: query,
+                                    focusedSearchResultID: $focusedSearchResultID,
+                                    isEnabled: !isRefreshing,
+                                    onOpen: { onOpen(result) })
                     if index < items.count - 1 { Divider().padding(.leading, 66) }
                 }
             }
@@ -443,9 +891,24 @@ private struct SearchResultGroup: View {
 private struct SearchResultRow: View {
     let result: SearchResult
     let client: MedinaAPIClient?
+    let query: String
+    @FocusState.Binding var focusedSearchResultID: String?
+    let isEnabled: Bool
     let onOpen: () -> Void
     @Environment(\.colorScheme) private var scheme
     @State private var hovering = false
+
+    private var focusID: String { "\(result.type):\(result.id)" }
+
+    private var highlightedTitle: Text {
+        guard !query.isEmpty,
+              let range = result.title.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) else {
+            return Text(result.title).foregroundColor(.primary)
+        }
+        return Text(String(result.title[..<range.lowerBound])).foregroundColor(.primary)
+            + Text(String(result.title[range])).foregroundColor(Theme.accentText(scheme))
+            + Text(String(result.title[range.upperBound...])).foregroundColor(.primary)
+    }
 
     var body: some View {
         Button(action: onOpen) {
@@ -453,6 +916,7 @@ private struct SearchResultRow: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: 8)
                         .fill(Theme.coverGradients[Theme.coverIndex(for: result.coursePath)].first?.opacity(0.7) ?? Theme.accent)
+                    AtlasContourLines(seed: result.coursePath, opacity: 0.18)
                     Image(systemName: symbol)
                         .font(.system(size: 17, weight: .medium))
                         .foregroundStyle(.white)
@@ -467,11 +931,10 @@ private struct SearchResultRow: View {
                     HStack(spacing: 7) {
                         Text(result.type.capitalized)
                             .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(Theme.accent)
+                            .foregroundStyle(Theme.accentText(scheme))
                             .textCase(.uppercase)
-                        Text(result.title)
+                        highlightedTitle
                             .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(.primary)
                             .lineLimit(1)
                     }
                     Text(result.coursePath)
@@ -486,14 +949,17 @@ private struct SearchResultRow: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 9)
-            .background(hovering ? Theme.cardSelected(scheme).opacity(0.55) : Color.clear)
+            .background(hovering || focusedSearchResultID == focusID
+                        ? Theme.cardSelected(scheme).opacity(0.55) : Color.clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focused($focusedSearchResultID, equals: focusID)
+        .disabled(!isEnabled)
         .onHover { hovering = $0 }
         .accessibilityLabel("\(result.type.capitalized), \(result.title)")
         .accessibilityValue(result.coursePath)
-        .accessibilityHint("Open result")
+        .accessibilityHint(isEnabled ? "Open result" : "Results are refreshing for this search")
     }
 
     private var symbol: String {

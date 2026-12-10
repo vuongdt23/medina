@@ -79,6 +79,12 @@ private func mpvOptions(readAheadBytes: Int) -> [(String, String)] {
 @MainActor
 @Observable
 public final class MpvPlaybackEngine {
+    enum IdleOutcome: Equatable {
+        case waiting
+        case naturalEnd
+        case failedToOpen
+    }
+
     private var handle: OpaquePointer?
     private var renderContext: OpaquePointer?
     private var renderOpenGLContext: NSOpenGLContext?
@@ -153,15 +159,17 @@ public final class MpvPlaybackEngine {
         return elapsed >= length - max(0.5, min(2.0, length * 0.02))
     }
 
+    static func idleOutcome(titleIsEmpty: Bool, loadElapsed: TimeInterval,
+                            didLoadMedia: Bool, reachedEOF: Bool) -> IdleOutcome {
+        if didLoadMedia { return reachedEOF ? .naturalEnd : .waiting }
+        guard !titleIsEmpty, loadElapsed > 30 else { return .waiting }
+        return .failedToOpen
+    }
+
     public var state: AVPlaybackState {
         guard handle != nil else { return .failed(errorMessage ?? "libmpv is unavailable.") }
         if let errorMessage { return .failed(errorMessage) }
-        if boolProperty("eof-reached"), let handle, let expectedURL,
-           expectedURL.withCString({ medina_mpv_path_matches(handle, $0) }) != 0 {
-            if !didReportEnd {
-                didReportEnd = true
-                onNaturalEnd?()
-            }
+        if didReportFileLoaded, boolProperty("eof-reached") {
             return .ended
         }
         guard boolProperty("idle-active") == false else { return title.isEmpty ? .idle : .loading }
@@ -308,8 +316,18 @@ public final class MpvPlaybackEngine {
             onDiagnostic?(false, "Playback started in \(milliseconds) ms after load request")
         }
         let idle = boolProperty("idle-active")
+        let reachedEOF = didReportFileLoaded && boolProperty("eof-reached")
+        let idleOutcome = Self.idleOutcome(titleIsEmpty: title.isEmpty,
+                                           loadElapsed: Date().timeIntervalSince(loadBeganAt),
+                                           didLoadMedia: didReportFileLoaded,
+                                           reachedEOF: reachedEOF)
+        if idleOutcome == .naturalEnd, !didReportEnd {
+            didReportEnd = true
+            onNaturalEnd?()
+            return
+        }
         if idle {
-            if !title.isEmpty, Date().timeIntervalSince(loadBeganAt) > 30, errorMessage == nil {
+            if idleOutcome == .failedToOpen, errorMessage == nil {
                 fail("libmpv could not open this lesson. Check the media source or connection.")
             }
             return
@@ -516,6 +534,10 @@ public final class PlaybackSession {
         guard volume.isFinite else { return }
         volumePreference = min(1, max(0, volume))
         mpvEngine?.setVolume(volumePreference)
+    }
+    public func adjustVolume(by delta: Float) {
+        guard delta.isFinite else { return }
+        setVolume(volumePreference + delta)
     }
     public func toggleMute() { mutePreference.toggle(); mpvEngine?.toggleMute() }
     public func selectAudioTrack(id: String?) {

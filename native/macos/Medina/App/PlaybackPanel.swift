@@ -82,7 +82,7 @@ struct PlaybackPanel: View {
                             Text("UP NEXT")
                                 .font(.system(size: 10, weight: .bold))
                                 .tracking(1)
-                                .foregroundStyle(Theme.accent)
+                                .foregroundStyle(Theme.accentText(scheme))
                             Text(upNextTitle)
                                 .font(.system(size: 12))
                                 .foregroundStyle(.secondary)
@@ -93,14 +93,12 @@ struct PlaybackPanel: View {
                 .padding(.horizontal, compact ? 18 : 28)
                 .padding(.vertical, short ? 12 : 20)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background {
-                    LinearGradient(colors: [Theme.card(scheme), Theme.canvas(scheme)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                }
+                .background(Theme.canvas(scheme))
                 .overlay(alignment: .top) {
                     Rectangle().fill(Theme.hairline(scheme)).frame(height: 1)
                 }
             }
+            .background { keyboardShortcuts }
             .onChange(of: engine.state) { _, state in
                 if state == .playing { scheduleMpvControlsHide() }
                 else { revealMpvControls() }
@@ -174,6 +172,58 @@ struct PlaybackPanel: View {
         // `keyWindow` can be nil while a borderless SwiftUI control is active;
         // fall back to the app's main content window rather than doing nothing.
         (NSApp.keyWindow ?? NSApp.mainWindow)?.toggleFullScreen(nil)
+    }
+
+    private var keyboardShortcuts: some View {
+        VStack(spacing: 0) {
+            Button("Play or pause", action: togglePlaybackFromKeyboard)
+                .keyboardShortcut(.space, modifiers: [])
+            Button("Seek back 10 seconds") { seekFromKeyboard(by: -10) }
+                .keyboardShortcut(.leftArrow, modifiers: [])
+            Button("Seek forward 10 seconds") { seekFromKeyboard(by: 10) }
+                .keyboardShortcut(.rightArrow, modifiers: [])
+            Button("Increase volume") { adjustVolumeFromKeyboard(by: 0.05) }
+                .keyboardShortcut(.upArrow, modifiers: [])
+            Button("Decrease volume") { adjustVolumeFromKeyboard(by: -0.05) }
+                .keyboardShortcut(.downArrow, modifiers: [])
+            Button("Mute or unmute", action: toggleMuteFromKeyboard)
+                .keyboardShortcut("m", modifiers: [])
+            Button("Toggle fullscreen", action: toggleFullscreen)
+                .keyboardShortcut("f", modifiers: [])
+        }
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func togglePlaybackFromKeyboard() {
+        let wasPlaying = engine.state == .playing
+        if wasPlaying { engine.pause() } else { engine.play() }
+        showFeedback(symbol: wasPlaying ? "pause.fill" : "play.fill",
+                     title: wasPlaying ? "Paused" : "Playing")
+        revealMpvControls()
+    }
+
+    private func seekFromKeyboard(by seconds: Double) {
+        guard engine.isSeekable else { return }
+        engine.skip(by: seconds)
+        showFeedback(symbol: seconds < 0 ? "gobackward.10" : "goforward.10",
+                     title: "\(seconds < 0 ? "−" : "+")10 seconds")
+        revealMpvControls()
+    }
+
+    private func adjustVolumeFromKeyboard(by delta: Float) {
+        engine.adjustVolume(by: delta)
+        showFeedback(symbol: "speaker.wave.2.fill", title: "Volume \(Int((engine.volume * 100).rounded()))%")
+        revealMpvControls()
+    }
+
+    private func toggleMuteFromKeyboard() {
+        engine.toggleMute()
+        showFeedback(symbol: engine.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                     title: engine.isMuted ? "Muted" : "Sound on")
+        revealMpvControls()
     }
 
     private func mpvControls(compact: Bool) -> some View {
@@ -354,9 +404,7 @@ struct PlaybackPanel: View {
 
     private func skipButton(_ seconds: Double) -> some View {
         Button {
-            engine.skip(by: seconds)
-            showFeedback(symbol: seconds < 0 ? "gobackward.10" : "goforward.10",
-                         title: "\(seconds < 0 ? "−" : "+")10 seconds")
+            seekFromKeyboard(by: seconds)
         } label: {
             Image(systemName: seconds < 0 ? "gobackward.10" : "goforward.10")
                 .font(.system(size: 15, weight: .medium))
@@ -368,7 +416,7 @@ struct PlaybackPanel: View {
         .accessibilityLabel(seconds < 0 ? "Back 10 seconds" : "Forward 10 seconds")
         .disabled(!engine.isSeekable)
         .opacity(engine.isSeekable ? 1 : 0.45)
-        .help(seconds < 0 ? "Back 10 seconds" : "Forward 10 seconds")
+        .help(seconds < 0 ? "Back 10 seconds (←)" : "Forward 10 seconds (→)")
     }
 
     private var playPauseButton: some View {
@@ -389,7 +437,7 @@ struct PlaybackPanel: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(isPlaying ? "Pause" : "Play")
-        .help(isPlaying ? "Pause" : "Play")
+        .help(isPlaying ? "Pause (Space)" : "Play (Space)")
     }
 
     private func playbackOptionsButton(compact: Bool) -> some View {
@@ -465,7 +513,7 @@ struct PlaybackPanel: View {
                     muteButton
                     Slider(value: Binding(get: { Double(engine.volume) },
                                           set: { engine.setVolume(Float($0)) }), in: 0...1)
-                        .tint(Theme.accent)
+                        .tint(Theme.accentColor(scheme))
                         .accessibilityLabel("Volume")
                     Text("\(Int(engine.volume * 100))%")
                         .font(.system(size: 11, design: .monospaced))
@@ -473,6 +521,11 @@ struct PlaybackPanel: View {
                         .frame(width: 34, alignment: .trailing)
                 }
             }
+            Divider()
+            Text("Space Play/Pause · ←/→ Seek 10s · ↑/↓ Volume · M Mute · F Full Screen")
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(16)
         .frame(width: 276)
@@ -507,14 +560,15 @@ struct PlaybackPanel: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(engine.isMuted ? "Unmute" : "Mute")
-        .help(engine.isMuted ? "Unmute" : "Mute")
+        .help(engine.isMuted ? "Unmute (M)" : "Mute (M)")
     }
 
     private func volumeSlider(width: CGFloat) -> some View {
         Slider(value: Binding(get: { Double(engine.volume) }, set: { engine.setVolume(Float($0)) }), in: 0...1)
-            .tint(Theme.accent)
+            .tint(Theme.accentColor(scheme))
             .frame(width: width)
             .accessibilityLabel("Volume")
+            .help("Adjust volume (↑ / ↓)")
     }
 
     private var fullscreenButton: some View {
@@ -527,7 +581,7 @@ struct PlaybackPanel: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Enter or exit fullscreen")
-        .help("Enter or exit fullscreen")
+        .help("Enter or exit fullscreen (F)")
     }
 
     private func transientFeedback(symbol: String, title: String) -> some View {
@@ -578,17 +632,17 @@ struct PlaybackPanel: View {
         VStack(alignment: .leading, spacing: 7) {
             if !short {
                 HStack(spacing: 8) {
-                    Capsule().fill(engine.state == .ended ? Theme.done : Theme.accent)
+                    Capsule().fill(engine.state == .ended ? Theme.doneColor(scheme) : Theme.accentColor(scheme))
                         .frame(width: 16, height: 3)
                     Text(engine.state == .ended ? "COMPLETED" : "NOW LEARNING")
-                        .font(.system(size: 10, weight: .bold)).tracking(1.2)
-                        .foregroundStyle(engine.state == .ended ? Theme.done : Theme.accent)
+                        .font(Theme.label(9)).tracking(1.2)
+                        .foregroundStyle(engine.state == .ended ? Theme.doneText(scheme) : Theme.accentText(scheme))
                     Text("· \(lessonContext)")
                         .font(.system(size: 12)).foregroundStyle(.secondary)
                 }
             }
             Text(lessonTitle)
-                .font(.system(size: short ? 17 : 21, weight: .semibold))
+                .font(Theme.display(short ? 17 : 21, .semibold))
                 .lineLimit(short ? 1 : 2)
                 .help(lessonTitle)
         }
@@ -618,10 +672,10 @@ struct PlaybackPanel: View {
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 34)
-                .foregroundStyle(hasNext ? Theme.accent : .secondary)
-                .background(Theme.accent.opacity(hasNext ? (scheme == .dark ? 0.16 : 0.09) : 0.03),
+                .foregroundStyle(hasNext ? Theme.accentText(scheme) : .secondary)
+                .background(Theme.accentColor(scheme).opacity(hasNext ? (scheme == .dark ? 0.16 : 0.09) : 0.03),
                             in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.accent.opacity(hasNext ? 0.2 : 0.06)))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.accentColor(scheme).opacity(hasNext ? 0.2 : 0.06)))
             }
             .buttonStyle(.plain)
             .disabled(!hasNext)
@@ -634,7 +688,7 @@ struct PlaybackPanel: View {
                 .controlSize(.mini)
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
-                .tint(Theme.accent)
+                .tint(Theme.accentColor(scheme))
                 .fixedSize()
                 .help("Automatically start the next lesson when this one ends")
                 .accessibilityLabel("Automatically play next lesson")
