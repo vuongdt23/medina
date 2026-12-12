@@ -69,7 +69,11 @@ private func mpvOptions(readAheadBytes: Int) -> [(String, String)] {
         ("config", "no"), ("terminal", "no"), ("msg-level", "all=warn"),
         ("vo", "libmpv"), ("osc", "no"), ("input-default-bindings", "no"),
         ("cache", "yes"), ("cache-secs", "60"), ("network-timeout", "20"),
-        ("hwdec", "auto-safe"), ("demuxer-max-bytes", String(bytes)),
+        ("hwdec", "auto-safe"),
+        // Keep text crisp with a fine outline and gentle shadow on bright footage.
+        ("sub-border-size", "0.35"), ("sub-shadow-offset", "1.25"),
+        ("sub-shadow-color", "#99000000"),
+        ("demuxer-max-bytes", String(bytes)),
         ("demuxer-max-back-bytes", String(min(bytes, 256 << 20)))
     ]
 }
