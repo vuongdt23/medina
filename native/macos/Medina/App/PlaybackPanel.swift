@@ -14,6 +14,9 @@ struct PlaybackPanel: View {
     @Binding var autoplay: Bool
     let onPrevious: () -> Void
     let onNext: () -> Void
+    var pendingAdvance: LibraryModel.PendingAdvance? = nil
+    var onPlayPendingNow: () -> Void = {}
+    var onCancelPending: () -> Void = {}
 
     @Environment(\.colorScheme) private var scheme
     @State private var mpvControlsVisible = true
@@ -55,6 +58,15 @@ struct PlaybackPanel: View {
                             .transition(.scale(scale: 0.88).combined(with: .opacity))
                             .zIndex(2)
                     }
+                    if let pendingAdvance {
+                        Color.black.opacity(0.35).allowsHitTesting(false)
+                        UpNextCountdown(pending: pendingAdvance, compact: compact,
+                                        onPlayNow: onPlayPendingNow, onCancel: onCancelPending)
+                            .padding(compact ? 14 : 28)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                            .zIndex(3)
+                    }
                     if case .failed(let message) = engine.state {
                         VStack(spacing: 12) {
                             Image(systemName: "exclamationmark.triangle").font(.title)
@@ -69,6 +81,7 @@ struct PlaybackPanel: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .layoutPriority(1)
+                .animation(.spring(response: 0.4, dampingFraction: 0.85), value: pendingAdvance)
                 .onContinuousHover(perform: handleVideoHover)
 
                 VStack(alignment: .leading, spacing: compact ? 12 : 18) {
@@ -367,6 +380,19 @@ struct PlaybackPanel: View {
                 let x = min(max(0, geometry.size.width - width),
                             max(0, geometry.size.width * hoverTime / max(engine.duration, 1) - width / 2))
                 let image = engine.seekPreview.imageData.flatMap { NSImage(data: $0) }
+                if !engine.seekPreview.isAvailable {
+                    // No frames for this format: a compact time-only bubble.
+                    let compactWidth: CGFloat = 76
+                    let cx = min(max(0, geometry.size.width - compactWidth),
+                                 max(0, geometry.size.width * hoverTime / max(engine.duration, 1) - compactWidth / 2))
+                    Text(timeLabel(hoverTime))
+                        .font(.system(.caption, design: .monospaced).weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: compactWidth, height: 26)
+                        .background(.black.opacity(0.9), in: Capsule())
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.2)))
+                        .offset(x: cx, y: -36)
+                } else {
                 VStack(spacing: 6) {
                     if let image {
                         Image(nsImage: image)
@@ -397,6 +423,7 @@ struct PlaybackPanel: View {
                 .background(.black.opacity(0.94), in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.2)))
                 .offset(x: x, y: -154)
+                }
             }
         }
         .allowsHitTesting(false)

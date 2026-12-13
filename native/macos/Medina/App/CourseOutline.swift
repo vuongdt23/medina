@@ -21,7 +21,11 @@ private struct PreparedCourseOutline: Sendable {
     let revision: Int
     let groups: [SectionGroup]
     let courseResources: [TreeNode]
+    let resourceSections: [ResourceSection]
 }
+
+/// The sidebar's two modes: the lesson outline, and the course's files.
+enum OutlineTab: String, Hashable { case lessons, resources }
 
 /// The course sidebar: a Continue card before playback, then styled collapsible
 /// sections and a single course-progress footer. Lessons are the primary rows;
@@ -38,7 +42,11 @@ struct CourseOutline: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("compactLessonRows") private var compactRows = false
     @State private var search = ""
+    @State private var resourceSearch = ""
     @State private var jumpRequest = 0
+    @State private var tab: OutlineTab = .lessons
+    @State private var resourceScope: String?
+    @Namespace private var tabNamespace
 
     @State private var expandedSections: Set<String> = []
     @State private var expandedResources: Set<String> = []
@@ -51,15 +59,20 @@ struct CourseOutline: View {
     }
     private var groups: [SectionGroup] { preparedForTree?.groups ?? [] }
     private var courseResources: [TreeNode] { preparedForTree?.courseResources ?? [] }
+    private var resourceFileTotal: Int {
+        preparedForTree?.resourceSections.reduce(0) { $0 + $1.entries.count } ?? 0
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             navigationHeader
-            if !short { resumeHeader }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 8) {
-                        if let prepared = preparedForTree {
+                        if let prepared = preparedForTree, tab == .resources {
+                            ResourceLibrary(sections: prepared.resourceSections, model: model,
+                                            search: resourceSearch, scopeSectionID: $resourceScope)
+                        } else if let prepared = preparedForTree {
                             if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                 ForEach(Array(prepared.groups.enumerated()), id: \.element.id) { index, group in
                                     SectionBlock(
@@ -68,21 +81,17 @@ struct CourseOutline: View {
                                         number: prepared.groups.prefix(index).filter { !$0.isSynthetic }.count + 1,
                                         model: model,
                                         expandedSections: $expandedSections,
-                                        expandedResources: $expandedResources
+                                        onShowResources: showResources
                                     )
                                 }
                             } else {
                                 searchResults
                             }
                             if search.isEmpty && !prepared.courseResources.isEmpty {
-                                ResourceDisclosure(
-                                    id: "\(tree.id)#course-resources",
-                                    title: "Course resources",
-                                    resources: prepared.courseResources,
-                                    model: model,
-                                    isExpanded: expandedResources.contains("\(tree.id)#course-resources"),
-                                    onToggle: { toggle(&expandedResources, "\(tree.id)#course-resources") },
-                                    expandedResources: $expandedResources
+                                ResourceLinkRow(
+                                    title: "Course materials",
+                                    count: prepared.courseResources.reduce(0) { $0 + CourseTree.resourceFileCount(of: $1) },
+                                    onOpen: { showResources("\(tree.id)#course-resources") }
                                 )
                                 .padding(.top, 4)
                             }
@@ -99,6 +108,7 @@ struct CourseOutline: View {
                 }
                 .onChange(of: jumpRequest) { _, _ in
                     guard let id = model.lessonQueue?.current?.id else { return }
+                    tab = .lessons
                     search = ""
                     expandSectionContaining(lessonID: id)
                     Task { @MainActor in
@@ -111,6 +121,22 @@ struct CourseOutline: View {
                 }
                 .onChange(of: model.itemSelectionRevision) { _, _ in
                     guard let id = model.selectedItemID else { return }
+                    if let asset = model.selectedAsset, asset.id == id {
+                        // Files live in the Resources tab; reveal them there.
+                        if let scope = resourceScope,
+                           preparedForTree?.resourceSections.first(where: { $0.id == scope })?.entries.contains(where: { $0.id == id }) != true {
+                            resourceScope = nil
+                        }
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { tab = .resources }
+                        Task { @MainActor in
+                            await Task.yield()
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                                proxy.scrollTo(id, anchor: .center)
+                            }
+                        }
+                        return
+                    }
+                    guard tab == .lessons else { return }
                     search = ""
                     revealSelectedItem(id: id)
                     Task { @MainActor in
@@ -134,11 +160,15 @@ struct CourseOutline: View {
             let revision = model.outlineRevision
             let started = ProcessInfo.processInfo.systemUptime
             let prepared = await Task.detached(priority: .userInitiated) {
-                PreparedCourseOutline(
+                let groups = CourseTree.sectionGroups(of: root, progress: progress)
+                let courseResources = CourseTree.courseResources(of: root)
+                return PreparedCourseOutline(
                     treeID: root.id,
                     revision: revision,
-                    groups: CourseTree.sectionGroups(of: root, progress: progress),
-                    courseResources: CourseTree.courseResources(of: root)
+                    groups: groups,
+                    courseResources: courseResources,
+                    resourceSections: ResourceSection.build(groups: groups, courseResources: courseResources,
+                                                            courseID: root.id)
                 )
             }.value
             guard !Task.isCancelled, model.outlineRevision == revision else { return }
@@ -147,7 +177,10 @@ struct CourseOutline: View {
             AppSettings.shared.logDebug("Prepared sidebar outline for '\(root.title)' in \(elapsedMS) ms", category: "outline-timing")
             seedExpansionIfNeeded()
         }
-        .onChange(of: tree.id) { _, _ in seededForCourse = nil; search = ""; seedExpansionIfNeeded() }
+        .onChange(of: tree.id) { _, _ in
+            seededForCourse = nil; search = ""; resourceSearch = ""; resourceScope = nil; tab = .lessons
+            seedExpansionIfNeeded()
+        }
         .onChange(of: focusSearchRequest) { _, _ in searchFocused = true }
     }
 
@@ -155,13 +188,9 @@ struct CourseOutline: View {
 
     private var navigationHeader: some View {
         VStack(spacing: 10) {
-            HStack {
-                Text("COURSE INDEX")
-                    .font(Theme.label(10))
-                    .tracking(1.3)
-                    .foregroundStyle(Theme.accentText(scheme))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
+            HStack(spacing: 6) {
+                tabPicker
+                Spacer(minLength: 4)
                 Button { jumpRequest += 1 } label: {
                     Image(systemName: "scope")
                         .font(.system(size: 13))
@@ -195,13 +224,14 @@ struct CourseOutline: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.accentText(scheme))
-                TextField("Search lessons or sections", text: $search)
+                TextField(tab == .lessons ? "Search lessons or sections" : "Search files and folders",
+                          text: tab == .lessons ? $search : $resourceSearch)
                     .focused($searchFocused)
                     .textFieldStyle(.plain)
                     .font(Theme.body(13))
-                    .accessibilityLabel("Search lessons or sections")
-                if !search.isEmpty {
-                    Button { search = "" } label: {
+                    .accessibilityLabel(tab == .lessons ? "Search lessons or sections" : "Search resources")
+                if !(tab == .lessons ? search : resourceSearch).isEmpty {
+                    Button { if tab == .lessons { search = "" } else { resourceSearch = "" } } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 12))
                             .frame(width: 28, height: 28)
@@ -222,6 +252,54 @@ struct CourseOutline: View {
         .padding(.vertical, 11)
         .background(Theme.card(scheme))
         .overlay(alignment: .bottom) { Theme.hairline(scheme).frame(height: 1) }
+    }
+
+    /// Segmented Lessons / Resources switch with a sliding highlight.
+    private var tabPicker: some View {
+        HStack(spacing: 2) {
+            tabButton(.lessons, title: "Lessons", count: nil)
+            tabButton(.resources, title: "Resources", count: resourceFileTotal)
+        }
+        .padding(2)
+        .background(Theme.hairline(scheme).opacity(0.7), in: Capsule())
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Sidebar content")
+    }
+
+    private func tabButton(_ value: OutlineTab, title: String, count: Int?) -> some View {
+        let selected = tab == value
+        return Button {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85)) { tab = value }
+        } label: {
+            HStack(spacing: 5) {
+                Text(title).font(Theme.body(12, selected ? .semibold : .medium))
+                if let count, count > 0 {
+                    Text("\(count)")
+                        .font(Theme.label(9))
+                        .monospacedDigit()
+                        .foregroundStyle(selected ? Theme.accentText(scheme) : .secondary)
+                }
+            }
+            .foregroundStyle(selected ? .primary : .secondary)
+            .padding(.horizontal, 11)
+            .frame(height: 26)
+            .background {
+                if selected {
+                    Capsule().fill(Theme.card(scheme))
+                        .shadow(color: .black.opacity(0.1), radius: 2, y: 1)
+                        .matchedGeometryEffect(id: "tab", in: tabNamespace)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func showResources(_ sectionID: String) {
+        resourceScope = sectionID
+        resourceSearch = ""
+        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85)) { tab = .resources }
     }
 
     @ViewBuilder private var searchResults: some View {
@@ -371,43 +449,6 @@ struct CourseOutline: View {
             foldersToOpen.forEach { expandedResources.insert($0) }
         }
     }
-
-    // MARK: Resume header
-
-    @ViewBuilder private var resumeHeader: some View {
-        if model.playbackEngine == nil, model.progressEnabled, let target = model.resumeTarget {
-            let p = model.courseProgress.progress(for: target.id)
-            let started = (p?.positionSeconds ?? 0) > 1
-            VStack(spacing: 10) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(started ? "CONTINUE YOUR ROUTE" : "BEGIN HERE")
-                            .font(Theme.label(8))
-                            .tracking(0.9)
-                            .foregroundStyle(Theme.accentText(scheme))
-                        Text(target.title)
-                            .font(Theme.display(15, .semibold))
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                    Button { model.playLesson(target) } label: {
-                        Label {
-                            Text(started ? "Resume" : "Play")
-                                .font(Theme.body(12, .semibold))
-                        } icon: {
-                            Image(systemName: "play.fill")
-                                .font(.system(size: 12, weight: .semibold))
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Theme.accentColor(scheme))
-                }
-            }
-            .padding(14)
-            .background(Theme.card(scheme))
-            .overlay(Rectangle().frame(height: 1).foregroundStyle(Theme.hairline(scheme)), alignment: .bottom)
-        }
-    }
 }
 
 // MARK: - Section block
@@ -420,7 +461,7 @@ struct SectionBlock: View {
     var number: Int? = nil
     @Bindable var model: LibraryModel
     @Binding var expandedSections: Set<String>
-    @Binding var expandedResources: Set<String>
+    var onShowResources: (String) -> Void = { _ in }
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -434,7 +475,6 @@ struct SectionBlock: View {
         return number.map { String(format: "SECTION %02d", $0) } ?? "SECTION"
     }
     private var isExpanded: Bool { group.isSynthetic || expandedSections.contains(group.id) }
-    private var resourcesID: String { "\(group.id)#resources" }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -451,20 +491,16 @@ struct SectionBlock: View {
                                 depth: depth + 1,
                                 model: model,
                                 expandedSections: $expandedSections,
-                                expandedResources: $expandedResources
+                                onShowResources: onShowResources
                             )
                             .padding(.top, 2)
                         }
                     }
                     if !group.resources.isEmpty {
-                        ResourceDisclosure(
-                            id: resourcesID,
-                            title: "Resources",
-                            resources: group.resources,
-                            model: model,
-                            isExpanded: expandedResources.contains(resourcesID),
-                            onToggle: { toggle(&expandedResources, resourcesID) },
-                            expandedResources: $expandedResources
+                        ResourceLinkRow(
+                            title: "Section resources",
+                            count: group.resources.reduce(0) { $0 + CourseTree.resourceFileCount(of: $1) },
+                            onOpen: { onShowResources(group.id) }
                         )
                         .padding(.top, 2)
                     }
@@ -568,6 +604,7 @@ struct LessonRow: View {
     @AppStorage("compactLessonRows") private var compactRows = false
     @State private var isMarkingCompleted = false
     @State private var completionError: String?
+    @State private var isHovering = false
 
     private var isComplete: Bool { progress?.isEffectivelyComplete == true }
 
@@ -598,7 +635,8 @@ struct LessonRow: View {
             .accessibilityValue(isPlaying ? "Current lesson" : (isComplete ? "Completed" : ""))
             .help(lesson.originalName ?? lesson.title)
 
-            if !isComplete, let onMarkCompleted {
+            // Shown on hover/selection only, so an idle outline never reads as "all done".
+            if !isComplete, let onMarkCompleted, isHovering || isSelected || isMarkingCompleted {
                 Button {
                     guard !isMarkingCompleted else { return }
                     isMarkingCompleted = true
@@ -630,11 +668,13 @@ struct LessonRow: View {
             }
         }
         .frame(minHeight: compactRows ? 32 : 44)
-        .background(isSelected ? Theme.cardSelected(scheme) : .clear,
+        .background(isSelected ? Theme.cardSelected(scheme)
+                    : (isHovering ? Theme.cardSelected(scheme).opacity(0.45) : .clear),
                     in: RoundedRectangle(cornerRadius: 8))
+        .onHover { isHovering = $0 }
         .overlay(alignment: .leading) {
             if isPlaying {
-                Capsule().fill(Theme.accent).frame(width: 3).padding(.vertical, 7)
+                Capsule().fill(Theme.accentColor(scheme)).frame(width: 3).padding(.vertical, 7)
             }
         }
         .contentShape(Rectangle())
@@ -664,198 +704,52 @@ struct LessonRow: View {
     }
 }
 
-// MARK: - Resource disclosure + tree
+// MARK: - Resource link
 
-/// A collapsible "Resources" group holding a recursive folder/file tree.
-struct ResourceDisclosure: View {
-    let id: String
+/// A quiet pointer from the lesson outline into the Resources tab, scoped to
+/// one section — files stay out of the lesson flow but one click away.
+struct ResourceLinkRow: View {
     let title: String
-    let resources: [TreeNode]
-    @Bindable var model: LibraryModel
-    let isExpanded: Bool
-    let onToggle: () -> Void
-    @Binding var expandedResources: Set<String>
+    let count: Int
+    let onOpen: () -> Void
     @Environment(\.colorScheme) private var scheme
-
-    private var fileCount: Int { resources.reduce(0) { $0 + CourseTree.resourceFileCount(of: $1) } }
-
-    var body: some View {
-        VStack(spacing: 1) {
-            Button(action: onToggle) {
-                HStack(spacing: 8) {
-                    DisclosureChevron(isOpen: isExpanded)
-                    Image(systemName: "folder").font(.system(size: 13)).foregroundStyle(.secondary).frame(width: 16)
-                    Text(title).font(Theme.body(13, .medium)).foregroundStyle(.secondary)
-                    Spacer(minLength: 6)
-                    Text("\(fileCount) file\(fileCount == 1 ? "" : "s")")
-                        .font(.system(size: 12)).monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 5).padding(.horizontal, 9)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            if isExpanded {
-                ResourceTree(nodes: resources, depth: 0, model: model, expandedResources: $expandedResources)
-            }
-        }
-        .id(id)
-    }
-}
-
-/// Recursively renders resource folders (expandable, ZIP-downloadable) and
-/// files (selectable, with inline quick actions).
-struct ResourceTree: View {
-    let nodes: [TreeNode]
-    let depth: Int
-    @Bindable var model: LibraryModel
-    @Binding var expandedResources: Set<String>
+    @State private var hovering = false
 
     var body: some View {
-        ForEach(nodes) { node in
-            if node.type == "asset_directory" {
-                ResourceFolderRow(node: node, depth: depth, model: model, expandedResources: $expandedResources)
-            } else {
-                ResourceFileRow(node: node, depth: depth, model: model)
-            }
-        }
-    }
-}
-
-struct ResourceFolderRow: View {
-    let node: TreeNode
-    let depth: Int
-    @Bindable var model: LibraryModel
-    @Binding var expandedResources: Set<String>
-    @Environment(\.colorScheme) private var scheme
-    @State private var isWorking = false
-
-    private var isOpen: Bool { expandedResources.contains(node.id) }
-    private var children: [TreeNode] {
-        (node.children ?? []).sorted { ($0.position ?? 0, $0.id) < ($1.position ?? 0, $1.id) }
-    }
-    private var fileCount: Int { CourseTree.resourceFileCount(of: node) }
-
-    var body: some View {
-        VStack(spacing: 1) {
+        Button(action: onOpen) {
             HStack(spacing: 8) {
-                Color.clear.frame(width: CGFloat(depth) * 14)
-                Button {
-                    if isOpen { expandedResources.remove(node.id) } else { expandedResources.insert(node.id) }
-                } label: {
-                    HStack(spacing: 8) {
-                        DisclosureChevron(isOpen: isOpen, size: 9)
-                        Image(systemName: isOpen ? "folder.fill" : "folder")
-                            .font(.system(size: 12)).foregroundStyle(Theme.accentText(scheme)).frame(width: 16)
-                        Text(node.title).font(Theme.body(13)).foregroundStyle(.primary).lineLimit(2)
-                        Spacer(minLength: 6)
-                        Text("\(fileCount)")
-                            .font(.system(size: 10, design: .monospaced)).foregroundStyle(.tertiary)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                Button { Task { await downloadZip() } } label: {
-                    if isWorking { ProgressView().controlSize(.small) }
-                    else { Image(systemName: "arrow.down.circle").font(.system(size: 12)) }
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .disabled(isWorking || model.currentClient == nil)
-                .help("Download folder as ZIP")
-                .accessibilityLabel("Download \(node.title) folder as ZIP")
-                .accessibilityHint("Downloads this folder and its contents as a ZIP archive")
-                .frame(width: 30, height: 30)
+                Image(systemName: "paperclip")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Theme.accentText(scheme))
+                    .frame(width: 16)
+                Text(title)
+                    .font(Theme.body(12, .medium))
+                    .foregroundStyle(.secondary)
+                Text("\(count)")
+                    .font(Theme.label(9))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .frame(height: 17)
+                    .background(Theme.hairline(scheme), in: Capsule())
+                Spacer(minLength: 4)
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(hovering ? Theme.accentText(scheme) : Color.secondary.opacity(0.6))
+                    .offset(x: hovering ? 2 : 0)
             }
-            .padding(.vertical, 4).padding(.horizontal, 9)
-            if isOpen {
-                ResourceTree(nodes: children, depth: depth + 1, model: model, expandedResources: $expandedResources)
-            }
+            .padding(.vertical, 6)
+            .padding(.horizontal, 9)
+            .background(hovering ? Theme.cardSelected(scheme).opacity(0.5) : .clear,
+                        in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
+            .animation(.easeOut(duration: 0.12), value: hovering)
         }
-        .id(node.id)
-    }
-
-    @MainActor private func downloadZip() async {
-        guard let client = model.currentClient else { return }
-        isWorking = true
-        defer { isWorking = false }
-        try? await AssetActions.download(node, client: client)
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Show \(count) file\(count == 1 ? "" : "s") in Resources")
+        .accessibilityLabel("\(title), \(count) files")
+        .accessibilityHint("Opens the Resources tab filtered to this section")
     }
 }
 
-struct ResourceFileRow: View {
-    let node: TreeNode
-    let depth: Int
-    @Bindable var model: LibraryModel
-    @Environment(\.colorScheme) private var scheme
-    @State private var isHovering = false
-    @State private var isWorking = false
-
-    private var isSelected: Bool { node.id == model.selectedItemID }
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Button { model.selectAsset(node) } label: {
-                HStack(spacing: 8) {
-                    Color.clear.frame(width: CGFloat(depth) * 14)
-                    FileTypeIcon(fileExtension: node.fileExtension, name: node.originalName ?? node.title)
-                    Text(node.title)
-                        .font(Theme.body(13))
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                    Spacer(minLength: 6)
-                    if !isHovering, let size = node.sizeBytes {
-                        Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-                .padding(.vertical, 5)
-                .padding(.leading, 9)
-                .padding(.trailing, 4)
-                .frame(minHeight: 36)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(isSelected ? Theme.accent.opacity(scheme == .dark ? 0.2 : 0.12) : .clear,
-                            in: RoundedRectangle(cornerRadius: 6))
-                .contentShape(RoundedRectangle(cornerRadius: 6))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(node.title)
-            .accessibilityValue(isSelected ? "Selected" : "")
-
-            Button { Task { await download() } } label: {
-                if isWorking {
-                    ProgressView().controlSize(.small)
-                        .frame(width: 30, height: 30)
-                } else {
-                    Image(systemName: "arrow.down.to.line")
-                        .font(.system(size: 12))
-                        .frame(width: 30, height: 30)
-                        .contentShape(Rectangle())
-                }
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .disabled(isWorking || model.currentClient == nil)
-            .help(isWorking ? "Downloading \(node.title)" : "Download \(node.title)")
-            .accessibilityLabel(isWorking ? "Downloading \(node.title)" : "Download \(node.title)")
-            .accessibilityValue(isWorking ? "In progress" : "")
-            .accessibilityHint("Downloads this resource file")
-        }
-        .padding(.vertical, 2)
-        .padding(.horizontal, 5)
-        .background(isHovering ? Theme.hairline(scheme).opacity(0.55) : .clear,
-                    in: RoundedRectangle(cornerRadius: 8))
-        .contentShape(Rectangle())
-        .onHover { isHovering = $0 }
-        .help(node.originalName ?? node.title)
-        .id(node.id)
-    }
-
-    @MainActor private func download() async {
-        guard let client = model.currentClient else { return }
-        isWorking = true
-        defer { isWorking = false }
-        try? await AssetActions.download(node, client: client)
-    }
-}

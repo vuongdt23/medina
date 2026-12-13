@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 /// Centralized visual language for Medina: native SF typography, one restrained
 /// amber accent, and warm paper/ink surfaces. Light and dark are first-class.
@@ -330,4 +331,83 @@ struct FileTypeIcon: View {
         "dockerfile", "jenkinsfile", "vagrantfile", "makefile", "gnumakefile",
         "gemfile", "rakefile", "procfile",
     ]
+}
+
+/// The primary call-to-action: a filled accent capsule with a soft lift on
+/// hover and a gentle press. Used for Resume / Play / Start actions.
+struct AccentButtonStyle: ButtonStyle {
+    var large = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        AccentButtonBody(configuration: configuration, large: large, scheme: scheme, isEnabled: isEnabled)
+    }
+
+    private struct AccentButtonBody: View {
+        let configuration: Configuration
+        let large: Bool
+        let scheme: ColorScheme
+        let isEnabled: Bool
+        @State private var hovering = false
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            configuration.label
+                .font(Theme.body(large ? 14 : 12, .semibold))
+                .foregroundStyle(scheme == .dark ? Color(red: 0.06, green: 0.09, blue: 0.07) : Theme.actionLabel)
+                .padding(.horizontal, large ? 20 : 13)
+                .frame(height: large ? 40 : 30)
+                .background {
+                    Capsule().fill(Theme.accentColor(scheme).opacity(isEnabled ? 1 : 0.4))
+                        .brightness(hovering ? 0.05 : 0)
+                }
+                .overlay(Capsule().strokeBorder(.white.opacity(scheme == .dark ? 0.12 : 0.18)))
+                .shadow(color: Theme.accent.opacity(hovering ? 0.38 : 0.22), radius: hovering ? 10 : 5, y: 2)
+                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovering)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: configuration.isPressed)
+                .contentShape(Capsule())
+                .onHover { hovering = $0 }
+        }
+    }
+}
+
+/// A frosted circular play affordance laid over artwork.
+struct ArtworkPlayBadge: View {
+    var size: CGFloat = 48
+    var body: some View {
+        Image(systemName: "play.fill")
+            .font(.system(size: size * 0.36, weight: .bold))
+            .foregroundStyle(.white)
+            .offset(x: size * 0.03)
+            .frame(width: size, height: size)
+            .background(.ultraThinMaterial.opacity(0.9), in: Circle())
+            .background(.black.opacity(0.25), in: Circle())
+            .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1))
+            .shadow(color: .black.opacity(0.3), radius: 10, y: 3)
+            .environment(\.colorScheme, .dark)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A hairline divider with a wider invisible hit area for column resizing.
+struct ResizeGrip: View {
+    @Environment(\.colorScheme) private var scheme
+    @State private var hovering = false
+    var body: some View {
+        ZStack {
+            Color.clear.frame(width: 6)
+            Rectangle()
+                .fill(hovering ? Theme.accentColor(scheme).opacity(0.55) : Theme.hairline(scheme))
+                .frame(width: hovering ? 2 : 1)
+        }
+        .frame(width: 6)
+        .contentShape(Rectangle())
+        .onHover { inside in
+            hovering = inside
+            if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+        }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+    }
 }

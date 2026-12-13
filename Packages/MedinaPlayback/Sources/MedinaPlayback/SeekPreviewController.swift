@@ -13,11 +13,22 @@ public final class SeekPreviewController {
     public private(set) var imageTime: Int?
     public private(set) var lastError: String?
     public private(set) var sourceRevision = 0
+    /// False when the source's container can't be decoded by AVFoundation
+    /// (e.g. MKV/WebM) — the UI then shows a time-only scrub bubble.
+    public private(set) var isAvailable = true
     public var onDiagnostic: ((Bool, String) -> Void)?
 
     private let cacheLimit: Int
-    private let factory: Factory
+    private let factory: (URL, String?) throws -> Thumbnail
     private var sourceURL: URL?
+    private var sourceMIMEType: String?
+    /// AVFoundation assets stay failed once they fail to open; rebuild a few
+    /// times per source rather than failing every later request instantly.
+    private var decoderRebuildsRemaining = 2
+    /// While an exact frame decodes, keep showing the closest cached frame
+    /// (within a window) instead of a spinner — scrubbing stays fluid.
+    var showsNearestWhileLoading = false
+    private static let nearestWindowSeconds = 45
     private var decoder: Thumbnail?
     private var cache: [Int: Data] = [:]
     private var recency: [Int] = []
@@ -32,15 +43,46 @@ public final class SeekPreviewController {
     private var suppressedFailureCount = 0
 
     public convenience init(cacheLimit: Int = 60) {
-        self.init(cacheLimit: cacheLimit, thumbnailFactory: Self.defaultFactory)
+        self.init(cacheLimit: cacheLimit, sourceFactory: Self.mpvFactory)
+        showsNearestWhileLoading = true
     }
 
-    public init(cacheLimit: Int = 60, thumbnailFactory: @escaping Factory) {
+    public convenience init(cacheLimit: Int = 60, thumbnailFactory: @escaping Factory) {
+        self.init(cacheLimit: cacheLimit, sourceFactory: { url, _ in try thumbnailFactory(url) })
+    }
+
+    private init(cacheLimit: Int, sourceFactory: @escaping (URL, String?) throws -> Thumbnail) {
         self.cacheLimit = max(1, cacheLimit)
-        self.factory = thumbnailFactory
+        self.factory = sourceFactory
     }
 
-    public func load(url: URL) {
+    /// MIME type AVFoundation needs to open a stream whose URL has no file
+    /// extension and whose server reports `application/octet-stream`.
+    /// Returns nil for containers AVFoundation cannot decode.
+    public static func previewMIMEType(forExtension rawExtension: String?) -> String? {
+        let ext = (rawExtension ?? "").trimmingCharacters(in: CharacterSet(charactersIn: ". ")).lowercased()
+        switch ext {
+        case "mp4", "f4v": return "video/mp4"
+        case "m4v": return "video/x-m4v"
+        case "mov", "qt": return "video/quicktime"
+        case "ts", "m2ts", "mts": return "video/mp2t"
+        case "3gp": return "video/3gpp"
+        case "3g2": return "video/3gpp2"
+        default: return nil
+        }
+    }
+
+    /// Audio-only sources have no frames to preview.
+    public static func isUndecodable(extension rawExtension: String?) -> Bool {
+        let ext = (rawExtension ?? "").trimmingCharacters(in: CharacterSet(charactersIn: ". ")).lowercased()
+        return ["mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "aiff"].contains(ext)
+    }
+
+    public func load(url: URL) { load(url: url, sourceExtension: nil) }
+
+    /// Loads a source. `sourceExtension` (from the original filename) lets the
+    /// previewer open extension-less stream URLs and skip undecodable formats.
+    public func load(url: URL, sourceExtension: String?) {
         flushFailureSummary()
         sourceRevision += 1
         sourceURL = url
@@ -49,11 +91,20 @@ public final class SeekPreviewController {
         imageData = nil
         imageTime = nil
         lastError = nil
+        isAvailable = true
         cache.removeAll(keepingCapacity: true)
         recency.removeAll(keepingCapacity: true)
         activeTask?.cancel()
-        onDiagnostic?(false, "Seek preview source loaded revision=\(sourceRevision) source=\(Self.safeSourceDescription(url)) generatorSize=440x248 preferredTransform=true")
-        do { decoder = try factory(url) }
+        if Self.isUndecodable(extension: sourceExtension) {
+            decoder = nil
+            isAvailable = false
+            onDiagnostic?(false, "Seek preview disabled: container ext=\(sourceExtension ?? "none") is not decodable by AVFoundation")
+            return
+        }
+        onDiagnostic?(false, "Seek preview source loaded revision=\(sourceRevision) source=\(Self.safeSourceDescription(url)) decoder=mpv-headless size<=440x248")
+        sourceMIMEType = Self.previewMIMEType(forExtension: sourceExtension)
+        decoderRebuildsRemaining = 2
+        do { decoder = try factory(url, sourceMIMEType) }
         catch {
             decoder = nil
             lastError = error.localizedDescription
@@ -74,8 +125,15 @@ public final class SeekPreviewController {
             imageTime = bucket
             return
         }
-        imageData = nil
-        imageTime = nil
+        if showsNearestWhileLoading,
+           let nearest = cache.keys.min(by: { abs($0 - bucket) < abs($1 - bucket) }),
+           abs(nearest - bucket) <= Self.nearestWindowSeconds, let data = cache[nearest] {
+            imageData = data
+            imageTime = nearest
+        } else if !showsNearestWhileLoading || imageData == nil || imageTime.map({ abs($0 - bucket) > Self.nearestWindowSeconds }) ?? true {
+            imageData = nil
+            imageTime = nil
+        }
         guard activeTask == nil else { return }
         start(bucket)
     }
@@ -137,6 +195,12 @@ public final class SeekPreviewController {
             }
         } else if revision == sourceRevision, let error {
             recordFailure(error, bucket: bucket, elapsedMilliseconds: elapsedMilliseconds)
+            if error as? MpvThumbnailError == .noVideo {
+                isAvailable = false
+            } else if (error as NSError).domain == AVFoundationErrorDomain, decoderRebuildsRemaining > 0, let sourceURL {
+                decoderRebuildsRemaining -= 1
+                if let fresh = try? factory(sourceURL, sourceMIMEType) { decoder = fresh }
+            }
             if desiredTime == bucket {
                 lastError = error.localizedDescription
                 if requestGeneration == requestVersion { desiredTime = nil }
@@ -221,8 +285,30 @@ public final class SeekPreviewController {
         recency.append(bucket)
     }
 
-    private static let defaultFactory: Factory = { url in
-        let asset = AVURLAsset(url: url)
+    /// Default: thumbfast-style headless libmpv. If mpv cannot produce a frame
+    /// for a source (other than a missing video track), fall back to
+    /// AVFoundation for the rest of that source's life.
+    private static let mpvFactory: (URL, String?) throws -> Thumbnail = { url, mimeType in
+        let mpv = MpvThumbnailer(url: url)
+        mpv.prepare(after: 3)
+        let fallback = FallbackBox()
+        return { seconds in
+            if let avFoundation = fallback.thumbnail { return try await avFoundation(seconds) }
+            do {
+                return try await mpv.frame(at: seconds)
+            } catch let error as MpvThumbnailError where error == .open || error == .create {
+                let avFoundation = try avFoundationThumbnail(url: url, mimeType: mimeType)
+                fallback.thumbnail = avFoundation
+                return try await avFoundation(seconds)
+            }
+        }
+    }
+
+    nonisolated private static func avFoundationThumbnail(url: URL, mimeType: String?) throws -> Thumbnail {
+        // Without a MIME hint AVFoundation refuses extension-less HTTP URLs
+        // served as application/octet-stream ("Cannot Open").
+        let options: [String: Any] = mimeType.map { [AVURLAssetOverrideMIMETypeKey: $0] } ?? [:]
+        let asset = AVURLAsset(url: url, options: options)
         let generator = AssetImageGenerator(generator: AVAssetImageGenerator(asset: asset))
         generator.generator.appliesPreferredTrackTransform = true
         generator.generator.maximumSize = CGSize(width: 440, height: 248)
@@ -240,4 +326,13 @@ public final class SeekPreviewController {
 private final class AssetImageGenerator: @unchecked Sendable {
     let generator: AVAssetImageGenerator
     init(generator: AVAssetImageGenerator) { self.generator = generator }
+}
+
+private final class FallbackBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: SeekPreviewController.Thumbnail?
+    var thumbnail: SeekPreviewController.Thumbnail? {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
+    }
 }

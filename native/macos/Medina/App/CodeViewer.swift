@@ -15,20 +15,30 @@ struct CodeViewer: NSViewRepresentable {
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         let web = WKWebView(frame: .zero, configuration: config)
         web.setValue(false, forKey: "drawsBackground") // let CSS paint the canvas
-        load(into: web)
+        load(into: web, coordinator: context.coordinator)
         return web
     }
 
     func updateNSView(_ web: WKWebView, context: Context) {
-        if context.coordinator.lastCode != code || context.coordinator.lastExt != fileExtension {
-            load(into: web)
+        // Reload only when the document changes; reloading on every SwiftUI
+        // update blanks the view while the surrounding workspace is busy.
+        if context.coordinator.lastCode != code || context.coordinator.lastExt != fileExtension
+            || context.coordinator.lastScheme != scheme {
+            load(into: web, coordinator: context.coordinator)
         }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
-    final class Coordinator { var lastCode = "\u{0}"; var lastExt: String? = "\u{0}" }
+    final class Coordinator {
+        var lastCode = "\u{0}"
+        var lastExt: String? = "\u{0}"
+        var lastScheme: ColorScheme?
+    }
 
-    private func load(into web: WKWebView) {
+    private func load(into web: WKWebView, coordinator: Coordinator) {
+        coordinator.lastCode = code
+        coordinator.lastExt = fileExtension
+        coordinator.lastScheme = scheme
         guard let dir = Bundle.main.resourceURL?.appendingPathComponent("highlight", isDirectory: true) else {
             web.loadHTMLString("<pre>\(Self.escape(code))</pre>", baseURL: nil)
             return

@@ -36,6 +36,29 @@ final class SeekPreviewControllerTests: XCTestCase {
         XCTFail("Timed out waiting for thumbnail worker", file: file, line: line)
     }
 
+    func testPreviewMIMETypeMapsDecodableContainers() {
+        XCTAssertEqual(SeekPreviewController.previewMIMEType(forExtension: "mp4"), "video/mp4")
+        XCTAssertEqual(SeekPreviewController.previewMIMEType(forExtension: ".MOV"), "video/quicktime")
+        XCTAssertEqual(SeekPreviewController.previewMIMEType(forExtension: "m4v"), "video/x-m4v")
+        XCTAssertNil(SeekPreviewController.previewMIMEType(forExtension: "mkv"))
+        XCTAssertNil(SeekPreviewController.previewMIMEType(forExtension: nil))
+    }
+
+    @MainActor
+    func testUndecodableContainerDisablesPreviewWithoutDecoding() async throws {
+        var factoryCalls = 0
+        let preview = SeekPreviewController(cacheLimit: 2) { _ in
+            factoryCalls += 1
+            return { _ in Data() }
+        }
+        preview.load(url: URL(string: "https://example.invalid/lesson")!, sourceExtension: "mp3")
+        XCTAssertFalse(preview.isAvailable)
+        XCTAssertEqual(factoryCalls, 0)
+        preview.load(url: URL(string: "https://example.invalid/lesson")!, sourceExtension: "mp4")
+        XCTAssertTrue(preview.isAvailable)
+        XCTAssertEqual(factoryCalls, 1)
+    }
+
     func testCoalescesRequestsRejectsStaleFrameAndCachesBySecond() async throws {
         let decoder = ControlledThumbnails()
         let preview = SeekPreviewController(cacheLimit: 2) { _ in

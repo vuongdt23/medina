@@ -12,7 +12,7 @@ struct LibraryHome: View {
     @FocusState private var focusedSearchResultID: String?
     @State private var catalogFilter: LibraryFilter = .all
     @State private var catalogSort: LibrarySort = .libraryOrder
-    @State private var usesListLayout = true
+    @State private var usesListLayout = false
     @State private var restoreSearchFocus = false
     @State private var showsAllRecentItems = false
 
@@ -85,7 +85,7 @@ struct LibraryHome: View {
         catalogFilter = LibraryFilter(rawValue: defaults.string(forKey: "\(preferencePrefix).filter") ?? "") ?? .all
         catalogSort = LibrarySort(rawValue: defaults.string(forKey: "\(preferencePrefix).sort") ?? "") ?? .libraryOrder
         let savedLayout = defaults.string(forKey: "\(preferencePrefix).layout")
-        usesListLayout = savedLayout.map { $0 == "list" } ?? true
+        usesListLayout = savedLayout.map { $0 == "list" } ?? false
         if !model.courses.isEmpty && !hasReliableProgressSummary {
             catalogFilter = .all
             if catalogSort == .progress { catalogSort = .libraryOrder }
@@ -145,26 +145,21 @@ struct LibraryHome: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                Image(systemName: "map.fill")
+                Image(systemName: "play.rectangle.fill")
                     .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(Theme.accentText(scheme))
                     .frame(width: 38, height: 38)
                     .background(Theme.cardSelected(scheme), in: RoundedRectangle(cornerRadius: 9))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("MEDINA  /  FIELD LIBRARY")
+                    Text("MEDINA")
                         .font(Theme.label(9))
                         .tracking(1.1)
                         .foregroundStyle(.secondary)
                     Text(model.libraries.first?.name ?? "Library")
-                        .font(Theme.display(22, .semibold))
+                        .font(Theme.body(22, .semibold))
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Text("\(model.courses.count) COURSES")
-                    .font(Theme.label(9))
-                    .tracking(0.4)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
                 connectionControls
             }
             searchField
@@ -220,6 +215,8 @@ struct LibraryHome: View {
             .contentShape(RoundedRectangle(cornerRadius: 8))
         }
         .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
         .accessibilityLabel("Server and connection options")
         .accessibilityValue(model.connectionMessage)
         .help("Server status and maintenance")
@@ -294,6 +291,7 @@ struct LibraryHome: View {
     private var browsingBody: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 28) {
+                greeting
                 if model.recentIsLoading && model.recentItems.isEmpty {
                     continueSkeleton
                 } else if !model.recentItems.isEmpty {
@@ -303,34 +301,125 @@ struct LibraryHome: View {
             }
             .padding(.horizontal, 22)
             .padding(.vertical, 22)
+            .background(alignment: .top) { heroBackdrop }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityIdentifier("library.browse")
     }
 
+    /// A time-of-day welcome with a factual summary of where the learner is.
+    private var greeting: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(Self.greetingText(for: Date()))
+                .font(Theme.display(30, .semibold))
+                .accessibilityAddTraits(.isHeader)
+            if let summary = librarySummary {
+                Text(summary)
+                    .font(Theme.body(13))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    static func greetingText(for date: Date) -> String {
+        switch Calendar.current.component(.hour, from: date) {
+        case 5..<12: return "Good morning"
+        case 12..<18: return "Good afternoon"
+        default: return "Good evening"
+        }
+    }
+
+    private var librarySummary: String? {
+        guard !model.courses.isEmpty else { return nil }
+        let inProgress = model.courses.filter {
+            guard let p = $0.progress, p.totalCount > 0 else { return false }
+            return p.completedCount < p.totalCount && (p.completedCount > 0 || (p.startedCount ?? 0) > 0)
+        }.count
+        let done = model.courses.filter {
+            guard let p = $0.progress, p.totalCount > 0 else { return false }
+            return p.completedCount >= p.totalCount
+        }.count
+        var parts = ["\(model.courses.count) course\(model.courses.count == 1 ? "" : "s") in your library"]
+        if hasReliableProgressSummary {
+            if inProgress > 0 { parts.append("\(inProgress) in progress") }
+            if done > 0 { parts.append("\(done) completed") }
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Soft, blurred artwork from the most recent lesson washes the top of the
+    /// page with that course's colour, fading into the canvas.
+    @ViewBuilder private var heroBackdrop: some View {
+        if let item = model.recentItems.first {
+            let course = model.courses.first(where: { $0.id == item.courseId })
+            ZStack {
+                LinearGradient(colors: Theme.coverGradients[Theme.coverIndex(for: course?.title ?? item.coursePath)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .opacity(0.5)
+                Color.clear
+                    .overlay { ServerThumbnail(path: item.thumbnailUrl ?? course?.thumbnailUrl, client: model.currentClient) }
+                    .clipped()
+            }
+            .frame(height: 460)
+            .blur(radius: 70)
+            .opacity(scheme == .dark ? 0.42 : 0.3)
+            .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.6), location: 0.45),
+                                         .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+            .padding(.horizontal, -60)
+            .padding(.top, -80)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .transition(.opacity)
+        }
+    }
+
+    /// Per-course note for tiles: time left in that course's latest lesson.
+    private var resumeNotes: [String: String] {
+        var notes: [String: String] = [:]
+        for item in model.recentItems where notes[item.courseId] == nil && !item.completed {
+            let remaining = max(0, item.durationSeconds - item.positionSeconds)
+            if item.durationSeconds > 0, item.positionSeconds > 1, let left = Duration.lessonLabel(seconds: remaining) {
+                notes[item.courseId] = "\(left) left in \(item.title)"
+            } else {
+                notes[item.courseId] = "Up next: \(item.title)"
+            }
+        }
+        return notes
+    }
+
     private var continueSkeleton: some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionTitle("Continue learning", subtitle: "Loading recent lessons…")
-            RoundedRectangle(cornerRadius: Theme.cardRadius)
-                .fill(Theme.card(scheme))
-                .frame(width: 480, height: 220)
-                .overlay(ProgressView().controlSize(.small))
-                .accessibilityLabel("Loading your recent lesson")
+            HStack(spacing: 0) {
+                SkeletonBlock(height: 196, radius: 0).frame(width: 330)
+                VStack(alignment: .leading, spacing: 10) {
+                    SkeletonBlock(width: 120, height: 10)
+                    SkeletonBlock(width: 280, height: 20)
+                    SkeletonBlock(width: 180, height: 10)
+                    Spacer()
+                    HStack {
+                        SkeletonBlock(width: 90, height: 12)
+                        Spacer()
+                        SkeletonBlock(width: 110, height: 36, radius: 18)
+                    }
+                }
+                .padding(22)
+            }
+            .frame(height: 196)
+            .background(Theme.card(scheme))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .shimmering()
+            .accessibilityLabel("Loading your recent lesson")
         }
     }
 
     private var continueWatching: some View {
         VStack(alignment: .leading, spacing: 13) {
             HStack(alignment: .lastTextBaseline, spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("PICK UP WHERE YOU LEFT OFF")
-                        .font(Theme.label(9))
-                        .tracking(1.4)
-                        .foregroundStyle(Theme.accentText(scheme))
-                    Text("Continue learning")
-                        .font(Theme.display(22, .semibold))
-                        .accessibilityAddTraits(.isHeader)
-                }
+                Text("Continue learning")
+                    .font(Theme.body(22, .semibold))
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 if let recentMessage = model.recentMessage {
                     Text(recentMessage)
@@ -356,7 +445,7 @@ struct LibraryHome: View {
                             .frame(minWidth: 420, maxWidth: .infinity)
                             recentLessonRail(usesInternalScroll: true).frame(width: 258)
                         }
-                        .frame(height: 246)
+                        .frame(height: 218)
 
                         VStack(alignment: .leading, spacing: 13) {
                             ResumeLessonSpotlight(item: latest, client: model.currentClient) {
@@ -428,23 +517,22 @@ struct LibraryHome: View {
     @ViewBuilder private var courseCatalog: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .lastTextBaseline) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("THE INDEX")
-                        .font(Theme.label(9))
-                        .tracking(1.5)
-                        .foregroundStyle(Theme.accentText(scheme))
-                    Text("All courses")
-                        .font(Theme.display(24, .semibold))
-                        .accessibilityAddTraits(.isHeader)
-                }
+                Text("All courses")
+                    .font(Theme.body(22, .semibold))
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Text(String(format: "%02d  /  %02d", catalogCourses.count, model.courses.count))
-                    .font(Theme.label(10))
+                Text("\(catalogCourses.count) of \(model.courses.count)")
+                    .font(Theme.body(12, .medium))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
             catalogControls
-            if model.courses.isEmpty {
+            if model.courses.isEmpty && (model.isWorking || model.info == nil) && !model.connectionFailed {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 260, maximum: 360), spacing: 20)], spacing: 22) {
+                    ForEach(0..<8, id: \.self) { _ in CourseTileSkeleton() }
+                }
+                .accessibilityLabel("Loading courses")
+            } else if model.courses.isEmpty {
                 ContentUnavailableView("No courses indexed yet", systemImage: "tray",
                                        description: Text("Connect to a server with indexed course content, or rescan the library."))
                     .frame(maxWidth: .infinity)
@@ -468,13 +556,15 @@ struct LibraryHome: View {
                         }
                     }
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 210, maximum: 300), spacing: 16)], spacing: 16) {
+                    let notes = resumeNotes
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 260, maximum: 360), spacing: 20)], spacing: 22) {
                         ForEach(catalogCourses) { course in
                             CourseCover(
                                 course: course,
                                 isLastOpened: course.id == model.selectedCourseID,
                                 progress: course.progress,
                                 client: model.currentClient,
+                                resumeNote: notes[course.id],
                                 onOpen: { Task { await model.openCourse(course) } }
                             )
                         }
@@ -549,7 +639,7 @@ struct LibraryHome: View {
             LazyVStack(alignment: .leading, spacing: 24) {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Search Results").font(Theme.display(20, .bold))
+                        Text("Search results").font(Theme.body(22, .semibold))
                         Text(resultSummary)
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
@@ -717,96 +807,125 @@ private struct ResumeLessonSpotlight: View {
     let client: MedinaAPIClient?
     let onResume: () -> Void
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovering = false
+
+    private var path: CoursePathLabel { CoursePathLabel(item.coursePath) }
 
     var body: some View {
         Button(action: onResume) {
             HStack(spacing: 0) {
-                ZStack(alignment: .bottomLeading) {
-                    LinearGradient(colors: Theme.coverGradients[Theme.coverIndex(for: item.coursePath)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                    AtlasContourLines(seed: item.coursePath, opacity: 0.25)
-                    ServerThumbnail(path: item.thumbnailUrl, client: client)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipped()
-                    LinearGradient(colors: [.clear, .black.opacity(0.42)], startPoint: .center, endPoint: .bottom)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("CONTINUE")
-                            .font(Theme.label(8))
-                            .tracking(1.1)
-                            .foregroundStyle(.white.opacity(0.88))
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .background(.black.opacity(0.35), in: Circle())
-                    }
-                    .padding(15)
-                }
-                .frame(width: 188)
-                .clipped()
-
+                artwork
+                    .frame(width: 330)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(item.coursePath.uppercased())
-                        .font(Theme.label(8))
-                        .tracking(1)
+                    Text(path.course)
+                        .font(Theme.body(12, .medium))
                         .foregroundStyle(Theme.accentText(scheme))
                         .lineLimit(1)
                     Text(item.title)
-                        .font(Theme.display(22, .semibold))
+                        .font(Theme.display(23, .semibold))
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                         .foregroundStyle(.primary)
-                        .padding(.top, 7)
-                    Spacer(minLength: 8)
-                    if item.durationSeconds > 0 {
-                        ProgressBar(fraction: item.fraction)
-                            .padding(.bottom, 6)
-                    }
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(timeLabel)
-                            .font(Theme.label(9))
+                        .padding(.top, 6)
+                    if let section = path.section {
+                        Label(section, systemImage: "list.bullet.indent")
+                            .font(Theme.body(12))
                             .foregroundStyle(.secondary)
-                            .monospacedDigit()
                             .lineLimit(1)
-                        Spacer(minLength: 5)
-                        Label {
-                            Text("Resume lesson")
-                                .font(Theme.body(11, .semibold))
-                        } icon: {
-                            Image(systemName: "arrow.right")
-                                .font(.system(size: 10, weight: .semibold))
+                            .padding(.top, 8)
+                    }
+                    Spacer(minLength: 12)
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(primaryTimeLabel)
+                                .font(Theme.body(13, .semibold))
+                                .foregroundStyle(.primary)
+                                .monospacedDigit()
+                            Text(secondaryTimeLabel)
+                                .font(Theme.body(11))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
                         }
-                        .foregroundStyle(Theme.actionLabel)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(Theme.accentColor(scheme), in: Capsule())
+                        Spacer(minLength: 8)
+                        Label("Resume", systemImage: "play.fill")
+                            .font(Theme.body(13, .semibold))
+                            .foregroundStyle(scheme == .dark ? Color(red: 0.06, green: 0.09, blue: 0.07) : Theme.actionLabel)
+                            .padding(.horizontal, 18)
+                            .frame(height: 36)
+                            .background { Capsule().fill(Theme.accentColor(scheme)).brightness(isHovering ? 0.05 : 0) }
+                            .shadow(color: Theme.accent.opacity(isHovering ? 0.4 : 0.22), radius: isHovering ? 10 : 5, y: 2)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 15)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 20)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(height: 218)
+            .frame(height: 196)
             .background(Theme.card(scheme))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.hairline(scheme)))
-            .contentShape(RoundedRectangle(cornerRadius: 12))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.hairline(scheme)))
+            .shadow(color: .black.opacity(isHovering ? 0.14 : 0.06), radius: isHovering ? 16 : 8, y: isHovering ? 6 : 3)
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isHovering)
         }
         .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
         .accessibilityLabel("Resume \(item.title)")
-        .accessibilityValue("\(Int(item.fraction * 100)) percent played, \(item.coursePath), \(timeLabel)")
+        .accessibilityValue("\(Int(item.fraction * 100)) percent played, \(path.joined), \(primaryTimeLabel)")
         .help("Resume \(item.title) at \(Duration.lessonLabel(seconds: item.positionSeconds) ?? "the saved position")")
     }
 
-    private var timeLabel: String {
-        let elapsed = Duration.lessonLabel(seconds: item.positionSeconds)
-        let total = Duration.lessonLabel(seconds: item.durationSeconds)
-        return switch (elapsed, total) {
-        case let (elapsed?, total?): "\(elapsed) of \(total)"
-        case let (elapsed?, nil): "\(elapsed) watched"
-        case let (nil, total?): "Duration \(total)"
-        case (nil, nil): "Position unavailable"
+    /// Artwork is laid out in an overlay so a wide thumbnail can never push
+    /// the badge or progress out of the visible frame.
+    private var artwork: some View {
+        Color.clear
+            .overlay {
+                ZStack {
+                    LinearGradient(colors: Theme.coverGradients[Theme.coverIndex(for: path.course)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    AtlasContourLines(seed: path.course, opacity: 0.25)
+                    ServerThumbnail(path: item.thumbnailUrl, client: client)
+                }
+            }
+            .overlay {
+                LinearGradient(colors: [.black.opacity(0.05), .black.opacity(isHovering ? 0.38 : 0.22)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+            .overlay {
+                ArtworkPlayBadge(size: 52)
+                    .scaleEffect(isHovering ? 1.06 : 1)
+            }
+            .overlay(alignment: .bottom) {
+                if item.durationSeconds > 0 {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Rectangle().fill(.white.opacity(0.25))
+                            Rectangle().fill(Theme.accentSoft)
+                                .frame(width: geo.size.width * min(1, max(0, item.fraction)))
+                        }
+                    }
+                    .frame(height: 4)
+                }
+            }
+            .clipped()
+    }
+
+    private var primaryTimeLabel: String {
+        let remaining = max(0, item.durationSeconds - item.positionSeconds)
+        if item.durationSeconds > 0, item.positionSeconds > 1,
+           let left = Duration.lessonLabel(seconds: remaining) {
+            return "\(left) left"
         }
+        if let total = Duration.lessonLabel(seconds: item.durationSeconds) { return "\(total) lesson" }
+        return "Pick up where you left off"
+    }
+
+    private var secondaryTimeLabel: String {
+        if item.durationSeconds > 0, item.positionSeconds > 1 {
+            return "\(Int((item.fraction * 100).rounded()))% watched · \(Duration.lessonLabel(seconds: item.positionSeconds) ?? "0:00") of \(Duration.lessonLabel(seconds: item.durationSeconds) ?? "--:--")"
+        }
+        return "Not started yet"
     }
 }
 
@@ -815,6 +934,7 @@ private struct RecentLessonRow: View {
     let client: MedinaAPIClient?
     let onResume: () -> Void
     @Environment(\.colorScheme) private var scheme
+    @State private var hovering = false
 
     var body: some View {
         Button(action: onResume) {
@@ -835,7 +955,7 @@ private struct RecentLessonRow: View {
                     Text(item.title)
                         .font(.system(size: 11.5, weight: .semibold))
                         .lineLimit(1)
-                    Text(item.coursePath)
+                    Text(CoursePathLabel(item.coursePath).course)
                         .font(Theme.body(10))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -848,12 +968,16 @@ private struct RecentLessonRow: View {
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(Theme.accentText(scheme))
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 5)
+            .padding(.horizontal, 6)
+            .background(hovering ? Theme.cardSelected(scheme).opacity(0.6) : .clear,
+                        in: RoundedRectangle(cornerRadius: 8))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovering = $0 }
         .accessibilityLabel("Resume \(item.title)")
-        .accessibilityValue("\(Int(item.fraction * 100)) percent played, \(item.coursePath)")
+        .accessibilityValue("\(Int(item.fraction * 100)) percent played, \(CoursePathLabel(item.coursePath).joined)")
     }
 }
 
@@ -870,7 +994,10 @@ private struct SearchResultGroup: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title)
-                .font(Theme.display(16, .bold))
+                .font(Theme.label(10))
+                .tracking(1.2)
+                .textCase(.uppercase)
+                .foregroundStyle(.secondary)
                 .accessibilityAddTraits(.isHeader)
             VStack(spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, result in
@@ -946,7 +1073,7 @@ private struct SearchResultRow: View {
                             .font(Theme.body(13.5, .semibold))
                             .lineLimit(1)
                     }
-                    Text(result.coursePath)
+                    Text(CoursePathLabel(result.coursePath).joined)
                         .font(Theme.body(11.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(2)

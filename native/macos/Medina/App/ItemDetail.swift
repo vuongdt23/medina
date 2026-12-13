@@ -5,7 +5,9 @@ import MedinaCore
 
 /// How a selected asset should be previewed inline in the inspector.
 enum PreviewKind {
-    case image, pdf, markdown, code, web, unsupported
+    /// `sniff`: unknown or octet-stream files — fetch raw bytes and show them
+    /// as text when they decode cleanly. `shortcut`: `.url`/`.webloc` links.
+    case image, pdf, markdown, code, web, shortcut, sniff, unsupported
 }
 
 /// The item inspector: an editorial header plus a rich inline preview chosen by
@@ -28,10 +30,15 @@ struct ItemDetail: View {
     @State private var webMimeType: String = "text/html"
     @State private var localPreviewURL: URL?
     @State private var showingPreview = false
+    /// Text recovered from raw content when the server won't preview a file.
+    @State private var sniffedText: String?
+    @State private var sniffedSyntax: String?
+    @State private var shortcutURL: URL?
 
     private var kind: PreviewKind { Self.previewKind(for: item) }
     /// Decoded UTF-8 text for code/markdown; nil for binary kinds.
     private var previewText: String? {
+        if let sniffedText { return sniffedText }
         guard kind == .code || kind == .markdown, let data = previewData else { return nil }
         return String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
     }
@@ -206,19 +213,79 @@ struct ItemDetail: View {
                 WebDocumentPreview(data: data, mimeType: webMimeType)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else { unsupportedState }
+        case .shortcut:
+            if let shortcutURL { shortcutCard(shortcutURL) }
+            else if let sniffedText { CodeViewer(code: sniffedText, fileExtension: nil) }
+            else { unsupportedState }
+        case .sniff:
+            if let sniffedText {
+                CodeViewer(code: sniffedText, fileExtension: sniffedSyntax)
+            } else { unsupportedState }
         case .unsupported:
             unsupportedState
         }
     }
 
+    /// Binary or unknown files: say what the file is and offer the one useful
+    /// action, rather than presenting it as an error.
     private var unsupportedState: some View {
+        let (symbol, tint) = FileTypeIcon.resolve(fileExtension: item.fileExtension, name: item.originalName ?? item.title)
+        let ext = (item.fileExtension ?? "").trimmingCharacters(in: CharacterSet(charactersIn: ". ")).uppercased()
+        return centered {
+            VStack(spacing: 14) {
+                Image(systemName: symbol)
+                    .font(.system(size: 30, weight: .medium))
+                    .foregroundStyle(tint)
+                    .frame(width: 72, height: 72)
+                    .background(tint.opacity(scheme == .dark ? 0.2 : 0.1), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                VStack(spacing: 4) {
+                    Text(ext.isEmpty ? "Binary file" : "\(ext) file")
+                        .font(Theme.display(17, .semibold))
+                    Text("This file can’t be shown inline. Download it to open it in the app it belongs to.")
+                        .font(Theme.body(12))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 280)
+                }
+                Button { Task { await downloadAsset() } } label: {
+                    Label(isDownloading ? "Downloading…" : "Download", systemImage: "arrow.down.to.line")
+                }
+                .buttonStyle(AccentButtonStyle())
+                .disabled(isWorking || client == nil)
+            }
+        }
+    }
+
+    /// `.url` / `.webloc` files are just links: show where they go.
+    private func shortcutCard(_ url: URL) -> some View {
         centered {
-            VStack(spacing: 6) {
-                Image(systemName: "doc").font(.system(size: 32)).foregroundStyle(.tertiary)
-                Text("No inline preview for this file type.")
-                    .font(.callout).foregroundStyle(.secondary)
-                Text("Download the original file to open it in another app.")
-                    .font(.caption).foregroundStyle(.tertiary)
+            VStack(spacing: 14) {
+                Image(systemName: "link")
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(Theme.accentText(scheme))
+                    .frame(width: 72, height: 72)
+                    .background(Theme.accent.opacity(scheme == .dark ? 0.22 : 0.1), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                VStack(spacing: 4) {
+                    Text(url.host() ?? url.absoluteString)
+                        .font(Theme.display(17, .semibold))
+                    Text(url.absoluteString)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: 320)
+                }
+                HStack(spacing: 10) {
+                    Button { NSWorkspace.shared.open(url) } label: {
+                        Label("Open in browser", systemImage: "safari")
+                    }
+                    .buttonStyle(AccentButtonStyle())
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                    } label: { Label("Copy link", systemImage: "doc.on.doc") }
+                }
             }
         }
     }
@@ -270,7 +337,69 @@ struct ItemDetail: View {
         if CodeViewer.supports(extension: item.fileExtension, mimeType: item.mimeType) || mime.hasPrefix("text/") {
             return .code
         }
+        if ["url", "webloc"].contains(ext) { return .shortcut }
+        if Self.binaryExtensions.contains(ext) || mime.hasPrefix("video/") || mime.hasPrefix("audio/") {
+            return .unsupported
+        }
+        // Unknown/octet-stream: config files like `.classpath` or `*.prefs`
+        // are usually text. Sniff small files; leave large ones alone.
+        if (item.sizeBytes ?? 0) <= Self.sniffLimit { return .sniff }
         return .unsupported
+    }
+
+    private static let sniffLimit: Int64 = 2 * 1024 * 1024
+
+    /// Extensions known to be binary, never worth sniffing.
+    private static let binaryExtensions: Set<String> = [
+        "class", "jar", "war", "ear", "zip", "gz", "tgz", "tar", "rar", "7z", "bz2", "xz", "exe", "dll", "so",
+        "dylib", "o", "a", "lib", "bin", "dat", "iso", "dmg", "pkg", "msi", "deb", "rpm", "apk", "ipa",
+        "mp4", "mov", "mkv", "avi", "webm", "mp3", "wav", "flac", "aac", "m4a", "ogg", "ttf", "otf", "woff",
+        "woff2", "eot", "psd", "ai", "sketch", "fig", "xd", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+        "odt", "ods", "odp", "key", "pages", "numbers", "db", "sqlite", "pyc", "pdb", "idx", "pack",
+    ]
+
+    /// Decodes bytes as text only when they look like text: no NULs and few
+    /// control characters in the first 8 KB.
+    static func decodeText(_ data: Data) -> String? {
+        let head = data.prefix(8192)
+        if head.contains(0) { return nil }
+        let controls = head.filter { $0 < 0x09 || ($0 > 0x0D && $0 < 0x20) }.count
+        if !head.isEmpty, Double(controls) / Double(head.count) > 0.02 { return nil }
+        return String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
+    }
+
+    /// A syntax hint for sniffed text so highlighting still helps.
+    static func syntaxGuess(for text: String, name: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("<?xml") || (trimmed.hasPrefix("<") && trimmed.hasSuffix(">")) { return "xml" }
+        if (trimmed.hasPrefix("{") && trimmed.hasSuffix("}")) || (trimmed.hasPrefix("[") && trimmed.hasSuffix("]")) {
+            if (try? JSONSerialization.jsonObject(with: Data(trimmed.utf8))) != nil { return "json" }
+        }
+        let lower = name.lowercased()
+        if lower.hasSuffix("prefs") || lower.hasSuffix("properties") || lower.hasSuffix(".cfg") { return "properties" }
+        let lines = trimmed.split(separator: "\n").prefix(20)
+        if !lines.isEmpty, lines.filter({ $0.contains("=") || $0.hasPrefix("#") }).count * 10 >= lines.count * 8 {
+            return "properties"
+        }
+        return nil
+    }
+
+    /// Reads the target of a Windows `.url` (INI `URL=`) or macOS `.webloc` (plist).
+    static func shortcutTarget(in data: Data) -> URL? {
+        if let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+           let raw = plist["URL"] as? String, let url = URL(string: raw) {
+            return url
+        }
+        guard let text = decodeText(data) else { return nil }
+        for line in text.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.lowercased().hasPrefix("url="),
+               let url = URL(string: String(trimmed.dropFirst(4))),
+               let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme) {
+                return url
+            }
+        }
+        return nil
     }
 
     /// Raster/vector image extensions renderable by `NSImage`; kept in sync with
@@ -283,6 +412,9 @@ struct ItemDetail: View {
 
     @MainActor private func loadPreviewData() async {
         previewData = nil
+        sniffedText = nil
+        sniffedSyntax = nil
+        shortcutURL = nil
         errorMessage = nil
         technicalError = nil
         canRetryPreview = false
@@ -292,12 +424,32 @@ struct ItemDetail: View {
         isWorking = true
         defer { isWorking = false }
         do {
-            if kind == .web {
+            switch kind {
+            case .web:
                 // HTML/SVG are 415 on /preview; fetch raw bytes from /content.
                 let (data, mime) = try await client.fetchContent(id: item.id)
                 previewData = data
                 webMimeType = mime ?? (item.mimeType ?? "text/html")
-            } else {
+            case .shortcut:
+                let (data, _) = try await client.fetchContent(id: item.id)
+                shortcutURL = Self.shortcutTarget(in: data)
+                if shortcutURL == nil, let text = Self.decodeText(data) { sniffedText = text }
+            case .sniff:
+                let (data, _) = try await client.fetchContent(id: item.id)
+                if let text = Self.decodeText(data) {
+                    sniffedText = text
+                    sniffedSyntax = Self.syntaxGuess(for: text, name: item.originalName ?? item.title)
+                }
+            case .code, .markdown:
+                do {
+                    previewData = try await client.previewAsset(id: item.id)
+                } catch let MedinaAPIError.httpStatus(status, _) where status == 415 {
+                    // The server's preview allowlist is narrower than what is
+                    // readable as text; fall back to the raw bytes.
+                    let (data, _) = try await client.fetchContent(id: item.id)
+                    if let text = Self.decodeText(data) { sniffedText = text } else { previewData = nil }
+                }
+            default:
                 previewData = try await client.previewAsset(id: item.id)
             }
         } catch let MedinaAPIError.httpStatus(status, _) where status == 415 {

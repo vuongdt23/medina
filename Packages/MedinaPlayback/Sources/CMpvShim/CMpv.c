@@ -179,3 +179,190 @@ int medina_mpv_get_track(mpv_handle *handle, int index, char *id, int id_size,
     mpv_free_node_contents(&tracks);
     return 1;
 }
+
+/* ---- Thumbfast-style thumbnailer ---------------------------------------- */
+
+#include <stdlib.h>
+#include <time.h>
+#include <stdint.h>
+
+struct medina_thumbnailer {
+    mpv_handle *handle;
+    int loaded;
+    int failed;
+    int configured_w;
+    int configured_h;
+    char *url;
+};
+
+static double thumb_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+}
+
+/* Waits for a specific event; returns 1 when seen, 0 on timeout, -1 when the
+ * source failed to open or the instance shut down. */
+static int thumb_wait_event(struct medina_thumbnailer *t, mpv_event_id want, double deadline) {
+    while (1) {
+        double remaining = deadline - thumb_now_ms();
+        if (remaining <= 0) return 0;
+        const mpv_event *event = mpv_wait_event(t->handle, remaining / 1000.0);
+        if (!event || event->event_id == MPV_EVENT_NONE) continue;
+        if (event->event_id == want) return 1;
+        if (event->event_id == MPV_EVENT_END_FILE) {
+            const mpv_event_end_file *end = event->data;
+            if (end && end->reason == MPV_END_FILE_REASON_ERROR) return -1;
+        }
+        if (event->event_id == MPV_EVENT_SHUTDOWN) return -1;
+    }
+}
+
+static void thumb_opt(mpv_handle *h, const char *k, const char *v) { mpv_set_option_string(h, k, v); }
+
+medina_thumbnailer *medina_thumb_create(const char *url) {
+    if (!url) return NULL;
+    struct medina_thumbnailer *t = calloc(1, sizeof(*t));
+    if (!t) return NULL;
+    t->url = strdup(url);
+    t->handle = mpv_create();
+    if (!t->handle) { medina_thumb_destroy(t); return NULL; }
+    mpv_handle *h = t->handle;
+    /* Mirrors thumbfast: no config/scripts/audio/subs/video output, paused,
+     * keyframe seeks only, software decode with fast paths, a small cache.
+     * Frames are read back with screenshot-raw after a downscale filter. */
+    thumb_opt(h, "config", "no");
+    thumb_opt(h, "terminal", "no");
+    thumb_opt(h, "msg-level", "all=no");
+    thumb_opt(h, "vo", "null");
+    thumb_opt(h, "ao", "null");
+    thumb_opt(h, "aid", "no");
+    thumb_opt(h, "sid", "no");
+    thumb_opt(h, "audio-file-auto", "no");
+    thumb_opt(h, "sub-auto", "no");
+    thumb_opt(h, "load-scripts", "no");
+    thumb_opt(h, "ytdl", "no");
+    thumb_opt(h, "osc", "no");
+    thumb_opt(h, "input-default-bindings", "no");
+    thumb_opt(h, "idle", "yes");
+    thumb_opt(h, "pause", "yes");
+    thumb_opt(h, "keep-open", "always");
+    thumb_opt(h, "hr-seek", "no");
+    thumb_opt(h, "hwdec", "no");
+    thumb_opt(h, "vd-lavc-threads", "2");
+    thumb_opt(h, "vd-lavc-skiploopfilter", "all");
+    thumb_opt(h, "vd-lavc-fast", "yes");
+    thumb_opt(h, "sws-scaler", "fast-bilinear");
+    thumb_opt(h, "sws-allow-zimg", "no");
+    thumb_opt(h, "cache", "yes");
+    thumb_opt(h, "demuxer-max-bytes", "16MiB");
+    thumb_opt(h, "demuxer-max-back-bytes", "4MiB");
+    thumb_opt(h, "demuxer-readahead-secs", "0.5");
+    thumb_opt(h, "network-timeout", "20");
+    if (mpv_initialize(h) < 0) { medina_thumb_destroy(t); return NULL; }
+    mpv_request_event(h, MPV_EVENT_FILE_LOADED, 1);
+    mpv_request_event(h, MPV_EVENT_PLAYBACK_RESTART, 1);
+    mpv_request_event(h, MPV_EVENT_END_FILE, 1);
+    return t;
+}
+
+static int thumb_configure_scale(struct medina_thumbnailer *t, int max_w, int max_h) {
+    if (t->configured_w == max_w && t->configured_h == max_h) return 0;
+    char filter[160];
+    snprintf(filter, sizeof(filter),
+             "lavfi-scale=w=%d:h=%d:force_original_aspect_ratio=decrease:flags=bilinear", max_w, max_h);
+    if (mpv_set_property_string(t->handle, "vf", filter) < 0) return -1;
+    t->configured_w = max_w;
+    t->configured_h = max_h;
+    return 0;
+}
+
+static int thumb_ensure_loaded(struct medina_thumbnailer *t, double deadline) {
+    if (t->failed) return MEDINA_THUMB_ERR_OPEN;
+    if (t->loaded) return MEDINA_THUMB_OK;
+    const char *args[] = { "loadfile", t->url, "replace", NULL };
+    if (mpv_command(t->handle, args) < 0) { t->failed = 1; return MEDINA_THUMB_ERR_OPEN; }
+    int seen = thumb_wait_event(t, MPV_EVENT_FILE_LOADED, deadline);
+    if (seen < 0) { t->failed = 1; return MEDINA_THUMB_ERR_OPEN; }
+    if (seen == 0) return MEDINA_THUMB_ERR_TIMEOUT;
+    char *vid = mpv_get_property_string(t->handle, "vid");
+    int has_video = vid && strcmp(vid, "no") != 0;
+    if (vid) mpv_free(vid);
+    if (!has_video) { t->failed = 1; return MEDINA_THUMB_ERR_NO_VIDEO; }
+    t->loaded = 1;
+    return MEDINA_THUMB_OK;
+}
+
+static int64_t thumb_node_int(mpv_node_list *list, const char *key) {
+    for (int i = 0; i < list->num; ++i)
+        if (list->keys[i] && strcmp(list->keys[i], key) == 0 && list->values[i].format == MPV_FORMAT_INT64)
+            return list->values[i].u.int64;
+    return 0;
+}
+
+int medina_thumb_prepare(medina_thumbnailer *thumb, int max_w, int max_h, int timeout_ms) {
+    struct medina_thumbnailer *t = thumb;
+    if (!t || !t->handle) return MEDINA_THUMB_ERR_CREATE;
+    if (thumb_configure_scale(t, max_w, max_h) < 0) return MEDINA_THUMB_ERR_RENDER;
+    return thumb_ensure_loaded(t, thumb_now_ms() + (timeout_ms > 0 ? timeout_ms : 30000));
+}
+
+int medina_thumb_render(medina_thumbnailer *thumb, double seconds, int max_w, int max_h,
+                        unsigned char *out, int *out_w, int *out_h, double *out_pos, int timeout_ms) {
+    struct medina_thumbnailer *t = thumb;
+    if (!t || !t->handle || !out || max_w <= 0 || max_h <= 0) return MEDINA_THUMB_ERR_RENDER;
+    double deadline = thumb_now_ms() + (timeout_ms > 0 ? timeout_ms : 8000);
+    if (thumb_configure_scale(t, max_w, max_h) < 0) return MEDINA_THUMB_ERR_RENDER;
+    int status = thumb_ensure_loaded(t, deadline);
+    if (status != MEDINA_THUMB_OK) return status;
+
+    char target[64];
+    snprintf(target, sizeof(target), "%.3f", seconds < 0 ? 0 : seconds);
+    const char *seek[] = { "seek", target, "absolute+keyframes", NULL };
+    if (mpv_command(t->handle, seek) < 0) return MEDINA_THUMB_ERR_RENDER;
+    int seen = thumb_wait_event(t, MPV_EVENT_PLAYBACK_RESTART, deadline);
+    if (seen < 0) { t->failed = 1; return MEDINA_THUMB_ERR_OPEN; }
+    if (seen == 0) return MEDINA_THUMB_ERR_TIMEOUT;
+
+    /* The keyframe actually landed on; callers reuse it for nearby times. */
+    if (out_pos) {
+        double pos = -1;
+        if (mpv_get_property(t->handle, "time-pos", MPV_FORMAT_DOUBLE, &pos) < 0) pos = -1;
+        *out_pos = pos;
+    }
+    /* After a paused seek restarts, the displayed frame is the new one. */
+    mpv_node args_node, result;
+    mpv_node items[2];
+    mpv_node_list list = { .num = 2, .values = items, .keys = NULL };
+    items[0].format = MPV_FORMAT_STRING; items[0].u.string = "screenshot-raw";
+    items[1].format = MPV_FORMAT_STRING; items[1].u.string = "video";
+    args_node.format = MPV_FORMAT_NODE_ARRAY; args_node.u.list = &list;
+    if (mpv_command_node(t->handle, &args_node, &result) < 0) return MEDINA_THUMB_ERR_RENDER;
+    int rc = MEDINA_THUMB_ERR_RENDER;
+    if (result.format == MPV_FORMAT_NODE_MAP && result.u.list) {
+        mpv_node_list *map = result.u.list;
+        int64_t w = thumb_node_int(map, "w"), h = thumb_node_int(map, "h"), stride = thumb_node_int(map, "stride");
+        mpv_byte_array *data = NULL;
+        for (int i = 0; i < map->num; ++i)
+            if (map->keys[i] && strcmp(map->keys[i], "data") == 0 && map->values[i].format == MPV_FORMAT_BYTE_ARRAY)
+                data = map->values[i].u.ba;
+        if (data && w > 0 && h > 0 && w <= max_w && h <= max_h && stride >= w * 4
+            && (size_t)(stride * h) <= data->size) {
+            for (int64_t row = 0; row < h; ++row)
+                memcpy(out + row * w * 4, (unsigned char *)data->data + row * stride, (size_t)(w * 4));
+            if (out_w) *out_w = (int)w;
+            if (out_h) *out_h = (int)h;
+            rc = MEDINA_THUMB_OK;
+        }
+    }
+    mpv_free_node_contents(&result);
+    return rc;
+}
+
+void medina_thumb_destroy(medina_thumbnailer *thumb) {
+    struct medina_thumbnailer *t = thumb;
+    if (!t) return;
+    if (t->handle) mpv_terminate_destroy(t->handle);
+    free(t->url);
+    free(t);
+}

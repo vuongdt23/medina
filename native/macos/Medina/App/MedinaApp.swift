@@ -18,8 +18,16 @@ struct MedinaApp: App {
             LibraryWindow()
                 .frame(minWidth: 480, minHeight: 360)
         }
+        .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .newItem) { }
+            CommandGroup(before: .help) {
+                Button("Keyboard Shortcuts") {
+                    NotificationCenter.default.post(name: .medinaToggleShortcuts, object: nil)
+                }
+                .keyboardShortcut("/", modifiers: .command)
+                Divider()
+            }
         }
         Settings {
             AppSettingsView(settings: settings)
@@ -78,6 +86,17 @@ final class LibraryModel {
     var recentItems: [RecentProgressItem] = []
     var recentIsLoading = false
     var recentMessage: String?
+    /// A scheduled auto-advance shown as an "Up next" countdown over the player.
+    struct PendingAdvance: Equatable {
+        let lessonID: String
+        let title: String
+        let deadline: Date
+        let seconds: Double
+    }
+    var pendingAdvance: PendingAdvance?
+    private var pendingAdvanceQueue: LessonQueue?
+    private var pendingAdvanceLesson: TreeNode?
+    private var pendingAdvanceTask: Task<Void, Never>?
     var autoplayNext = UserDefaults.standard.object(forKey: "autoplayNext") as? Bool ?? true {
         didSet { UserDefaults.standard.set(autoplayNext, forKey: "autoplayNext") }
     }
@@ -191,8 +210,19 @@ final class LibraryModel {
         }
     }
 
+    /// The original file's extension: stream URLs carry none, and seek
+    /// previews need it to identify the container.
+    static func mediaExtension(of lesson: TreeNode) -> String? {
+        if let ext = lesson.fileExtension?.trimmingCharacters(in: CharacterSet(charactersIn: ". ")), !ext.isEmpty {
+            return ext
+        }
+        let fromName = ((lesson.originalName ?? "") as NSString).pathExtension
+        return fromName.isEmpty ? nil : fromName
+    }
+
     func playLesson(_ lesson: TreeNode) {
         guard lesson.type == "lesson", let client, let stream = lesson.streamUrl else { return }
+        cancelPendingAdvance()
         if playbackEngine != nil { reportPlaybackProgress(force: true) }
         AppSettings.shared.logInfo("Starting lesson '\(lesson.title)' with libmpv", category: "playback")
         let queueStartedAt = ProcessInfo.processInfo.systemUptime
@@ -219,7 +249,8 @@ final class LibraryModel {
         }
         playbackEngine?.load(url: client.resolve(stream), title: lesson.title,
                              subtitles: subtitles, resumeAt: resumeAt,
-                             prefetchBufferBytes: AppSettings.shared.prefetchBufferBytes)
+                             prefetchBufferBytes: AppSettings.shared.prefetchBufferBytes,
+                             sourceExtension: Self.mediaExtension(of: lesson))
         selectItem(id: lesson.id)
         lastReportedLessonID = nil
         lastReportedAt = .distantPast
@@ -239,6 +270,7 @@ final class LibraryModel {
     }
 
     func playNext() {
+        cancelPendingAdvance()
         reportPlaybackProgress(force: true)
         guard var queue = lessonQueue, let lesson = queue.moveNext() else { return }
         lessonQueue = queue
@@ -246,6 +278,7 @@ final class LibraryModel {
     }
 
     func playPrevious() {
+        cancelPendingAdvance()
         reportPlaybackProgress(force: true)
         guard var queue = lessonQueue, let lesson = queue.movePrevious() else { return }
         lessonQueue = queue
@@ -253,6 +286,7 @@ final class LibraryModel {
     }
 
     func stopPlayback() {
+        cancelPendingAdvance()
         reportPlaybackProgress(force: true)
         AppSettings.shared.logInfo("Stopping lesson playback", category: "playback")
         let retiring = playbackEngine
@@ -268,8 +302,35 @@ final class LibraryModel {
         markCurrentLessonComplete()
         guard var queue = lessonQueue, let current = queue.current,
               let next = queue.naturalEOF(for: current.id, autoplay: autoplayNext) else { return }
+        // Give the learner a beat to breathe (or cancel) before moving on.
+        cancelPendingAdvance()
+        let seconds = 5.0
+        pendingAdvanceQueue = queue
+        pendingAdvanceLesson = next
+        pendingAdvance = PendingAdvance(lessonID: next.id, title: next.title,
+                                        deadline: Date().addingTimeInterval(seconds), seconds: seconds)
+        pendingAdvanceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            self?.commitPendingAdvance()
+        }
+    }
+
+    /// Starts the queued "Up next" lesson immediately.
+    func commitPendingAdvance() {
+        guard let queue = pendingAdvanceQueue, let next = pendingAdvanceLesson else { return }
+        cancelPendingAdvance()
         lessonQueue = queue
         loadQueuedLesson(next, userInitiated: false)
+    }
+
+    /// Dismisses the "Up next" countdown and stays on the finished lesson.
+    func cancelPendingAdvance() {
+        pendingAdvanceTask?.cancel()
+        pendingAdvanceTask = nil
+        pendingAdvanceQueue = nil
+        pendingAdvanceLesson = nil
+        pendingAdvance = nil
     }
 
     /// Reports the active lesson's position to the server, throttled to roughly
@@ -382,7 +443,8 @@ final class LibraryModel {
             return PlaybackSubtitle(url: client.resolve(path), filename: filename)
         }
         playbackEngine?.load(url: client.resolve(stream), title: lesson.title, subtitles: subtitles,
-                             prefetchBufferBytes: AppSettings.shared.prefetchBufferBytes)
+                             prefetchBufferBytes: AppSettings.shared.prefetchBufferBytes,
+                             sourceExtension: Self.mediaExtension(of: lesson))
         if userInitiated {
             selectItem(id: lesson.id)
         } else {
@@ -628,6 +690,7 @@ final class LibraryModel {
 
 struct LibraryWindow: View {
     @State private var model = LibraryModel()
+    @State private var showsShortcuts = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -645,7 +708,18 @@ struct LibraryWindow: View {
                     .zIndex(2)
             }
         }
+        .overlay {
+            if showsShortcuts {
+                ShortcutsOverlay { showsShortcuts = false }
+                    .transition(.opacity)
+                    .zIndex(10)
+            }
+        }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: model.route)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: showsShortcuts)
+        .onReceive(NotificationCenter.default.publisher(for: .medinaToggleShortcuts)) { _ in
+            showsShortcuts.toggle()
+        }
         .task {
             await model.connect()
         }

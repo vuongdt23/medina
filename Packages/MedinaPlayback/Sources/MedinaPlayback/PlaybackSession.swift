@@ -515,9 +515,10 @@ public final class PlaybackSession {
     public var audioTracks: [PlaybackTrack] { mpvEngine?.audioTracks ?? [] }
     public var subtitleTracks: [PlaybackTrack] { mpvEngine?.subtitleTracks ?? [] }
 
-    public func load(url: URL, title: String, subtitles: [PlaybackSubtitle] = [], resumeAt: Double = 0, prefetchBufferBytes: Int = 1 << 30) {
+    public func load(url: URL, title: String, subtitles: [PlaybackSubtitle] = [], resumeAt: Double = 0,
+                     prefetchBufferBytes: Int = 1 << 30, sourceExtension: String? = nil) {
         self.title = title
-        seekPreview.load(url: url)
+        seekPreview.load(url: url, sourceExtension: sourceExtension ?? (url.pathExtension.isEmpty ? nil : url.pathExtension))
         let engine = ensureMpv(prefetchBufferBytes: prefetchBufferBytes)
         engine.load(url: url, title: title, subtitles: subtitles, resumeAt: resumeAt)
         engine.setSpeed(speedPreference)
