@@ -16,6 +16,7 @@ public final class SeekPreviewController {
     /// False when the source's container can't be decoded by AVFoundation
     /// (e.g. MKV/WebM) — the UI then shows a time-only scrub bubble.
     public private(set) var isAvailable = true
+    public private(set) var isPlaybackActive = false
     public var onDiagnostic: ((Bool, String) -> Void)?
 
     private let cacheLimit: Int
@@ -30,6 +31,7 @@ public final class SeekPreviewController {
     var showsNearestWhileLoading = false
     private static let nearestWindowSeconds = 45
     private var decoder: Thumbnail?
+    private var decoderInitializationFailed = false
     private var cache: [Int: Data] = [:]
     private var recency: [Int] = []
     private var desiredTime: Int?
@@ -95,29 +97,38 @@ public final class SeekPreviewController {
         cache.removeAll(keepingCapacity: true)
         recency.removeAll(keepingCapacity: true)
         activeTask?.cancel()
+        decoder = nil
+        decoderInitializationFailed = false
+        sourceMIMEType = Self.previewMIMEType(forExtension: sourceExtension)
+        decoderRebuildsRemaining = 2
         if Self.isUndecodable(extension: sourceExtension) {
-            decoder = nil
             isAvailable = false
             onDiagnostic?(false, "Seek preview disabled: container ext=\(sourceExtension ?? "none") is not decodable by AVFoundation")
             return
         }
-        onDiagnostic?(false, "Seek preview source loaded revision=\(sourceRevision) source=\(Self.safeSourceDescription(url)) decoder=mpv-headless size<=440x248")
-        sourceMIMEType = Self.previewMIMEType(forExtension: sourceExtension)
-        decoderRebuildsRemaining = 2
-        do { decoder = try factory(url, sourceMIMEType) }
-        catch {
+        onDiagnostic?(false, "Seek preview source registered revision=\(sourceRevision) source=\(Self.safeSourceDescription(url)) decoder=mpv-headless deferred-until-paused size<=440x248")
+    }
+
+    /// Suppresses background frame decoding while the main player is loading or
+    /// playing. The preview player can open the same remote media and compete
+    /// with playback for network and storage bandwidth, so any active or idle
+    /// decoder is torn down whenever playback becomes active.
+    public func setPlaybackActive(_ active: Bool) {
+        guard isPlaybackActive != active else { return }
+        isPlaybackActive = active
+        if active {
+            dismiss()
             decoder = nil
-            lastError = error.localizedDescription
-            onDiagnostic?(false, "Seek preview initialization failed source=\(Self.safeSourceDescription(url)) error=\(Self.diagnosticDescription(for: error))")
         }
     }
 
     public func request(at time: Double) {
         guard time.isFinite, time >= 0, time < Double(Int.max), sourceURL != nil else { return }
+        guard !isPlaybackActive else { dismiss(); return }
+        guard isAvailable else { return }
         let bucket = Int(time.rounded(.down))
         desiredTime = bucket
         requestGeneration += 1
-        guard decoder != nil else { return }
         lastError = nil
         if let data = cache[bucket] {
             touch(bucket)
@@ -125,6 +136,7 @@ public final class SeekPreviewController {
             imageTime = bucket
             return
         }
+        guard !decoderInitializationFailed else { return }
         if showsNearestWhileLoading,
            let nearest = cache.keys.min(by: { abs($0 - bucket) < abs($1 - bucket) }),
            abs(nearest - bucket) <= Self.nearestWindowSeconds, let data = cache[nearest] {
@@ -149,6 +161,7 @@ public final class SeekPreviewController {
     public func unload() {
         flushFailureSummary()
         dismiss()
+        isPlaybackActive = false
         sourceRevision += 1
         sourceURL = nil
         decoder = nil
@@ -158,14 +171,26 @@ public final class SeekPreviewController {
     }
 
     private func start(_ bucket: Int) {
-        guard activeTask == nil, let decoder else { return }
+        guard activeTask == nil, !isPlaybackActive, let sourceURL else { return }
+        if decoder == nil {
+            guard !decoderInitializationFailed else { return }
+            do {
+                decoder = try factory(sourceURL, sourceMIMEType)
+            } catch {
+                decoderInitializationFailed = true
+                lastError = error.localizedDescription
+                onDiagnostic?(false, "Seek preview initialization failed source=\(Self.safeSourceDescription(sourceURL)) error=\(Self.diagnosticDescription(for: error))")
+                return
+            }
+        }
+        guard let decoder else { return }
         let token = UUID()
         let revision = sourceRevision
         activeToken = token
         let requestVersion = requestGeneration
         let startedAt = ProcessInfo.processInfo.systemUptime
         if reportedRequestBuckets.insert(bucket).inserted {
-            onDiagnostic?(true, "Seek preview request started revision=\(revision) time=\(bucket)s source=\(sourceURL.map(Self.safeSourceDescription) ?? "unknown")")
+            onDiagnostic?(true, "Seek preview request started revision=\(revision) time=\(bucket)s source=\(Self.safeSourceDescription(sourceURL))")
         }
         activeTask = Task { [weak self] in
             do {
@@ -188,25 +213,30 @@ public final class SeekPreviewController {
         if revision == sourceRevision, let data {
             insert(data, at: bucket)
             onDiagnostic?(true, "Seek preview decoded revision=\(revision) time=\(bucket)s elapsed=\(elapsedMilliseconds)ms bytes=\(data.count)")
-            if desiredTime == bucket {
+            if !isPlaybackActive, desiredTime == bucket {
                 imageData = data
                 imageTime = bucket
                 lastError = nil
             }
         } else if revision == sourceRevision, let error {
-            recordFailure(error, bucket: bucket, elapsedMilliseconds: elapsedMilliseconds)
-            if error as? MpvThumbnailError == .noVideo {
-                isAvailable = false
-            } else if (error as NSError).domain == AVFoundationErrorDomain, decoderRebuildsRemaining > 0, let sourceURL {
-                decoderRebuildsRemaining -= 1
-                if let fresh = try? factory(sourceURL, sourceMIMEType) { decoder = fresh }
-            }
-            if desiredTime == bucket {
-                lastError = error.localizedDescription
-                if requestGeneration == requestVersion { desiredTime = nil }
+            let wasCancelled = error is CancellationError || (error as? MpvThumbnailError == .cancelled)
+            if wasCancelled {
+                decoder = nil
+            } else {
+                recordFailure(error, bucket: bucket, elapsedMilliseconds: elapsedMilliseconds)
+                if error as? MpvThumbnailError == .noVideo {
+                    isAvailable = false
+                } else if (error as NSError).domain == AVFoundationErrorDomain, decoderRebuildsRemaining > 0, let sourceURL {
+                    decoderRebuildsRemaining -= 1
+                    if let fresh = try? factory(sourceURL, sourceMIMEType) { decoder = fresh }
+                }
+                if !isPlaybackActive, desiredTime == bucket {
+                    lastError = error.localizedDescription
+                    if requestGeneration == requestVersion { desiredTime = nil }
+                }
             }
         }
-        if let pending = desiredTime, cache[pending] == nil {
+        if !isPlaybackActive, let pending = desiredTime, cache[pending] == nil {
             start(pending)
         }
     }
@@ -290,7 +320,6 @@ public final class SeekPreviewController {
     /// AVFoundation for the rest of that source's life.
     private static let mpvFactory: (URL, String?) throws -> Thumbnail = { url, mimeType in
         let mpv = MpvThumbnailer(url: url)
-        mpv.prepare(after: 3)
         let fallback = FallbackBox()
         return { seconds in
             if let avFoundation = fallback.thumbnail { return try await avFoundation(seconds) }

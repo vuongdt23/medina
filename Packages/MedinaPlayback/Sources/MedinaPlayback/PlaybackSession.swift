@@ -68,6 +68,7 @@ private func mpvOptions(readAheadBytes: Int) -> [(String, String)] {
     return [
         ("config", "no"), ("terminal", "no"), ("msg-level", "all=warn"),
         ("vo", "libmpv"), ("osc", "no"), ("input-default-bindings", "no"),
+        ("video-timing-offset", "0"),
         ("cache", "yes"), ("cache-secs", "60"), ("network-timeout", "20"),
         ("hwdec", "auto-safe"),
         // Keep text crisp with a fine outline and gentle shadow on bright footage.
@@ -92,17 +93,21 @@ public final class MpvPlaybackEngine {
     private var handle: OpaquePointer?
     private var renderContext: OpaquePointer?
     private var renderOpenGLContext: NSOpenGLContext?
+    private var renderUpdateSignal: RenderUpdateSignal?
     private var refreshTask: Task<Void, Never>?
     private var pendingResume: Double = 0
     private var pendingSubtitles: [PlaybackSubtitle] = []
     private var didAttachSubtitles = false
     private var loadBeganAt = Date.distantPast
+    private var bufferingBeganAt: Date?
     private var didReportFileLoaded = false
     private var didReportPlaybackRestart = false
     private var didReportFirstFrame = false
     private var didReportEnd = false
     private var didApplyResume = false
     private var expectedURL: String?
+    private var isIdleActive = true
+    private var isEOFReached = false
     private var lastPause: Bool?
     private var lastPosition = 0.0
     private var lastDuration: Double?
@@ -112,6 +117,7 @@ public final class MpvPlaybackEngine {
     private var speedValue: Float = 1
     public private(set) var title = ""
     public private(set) var errorMessage: String?
+    public private(set) var isBuffering = false
     public private(set) var audioTracks: [PlaybackTrack] = []
     public private(set) var subtitleTracks: [PlaybackTrack] = []
     public private(set) var bufferedRanges: [ClosedRange<Double>] = []
@@ -120,6 +126,7 @@ public final class MpvPlaybackEngine {
     public var onNaturalEnd: (() -> Void)?
     public var onTracksChanged: (() -> Void)?
     public var onDiagnostic: ((Bool, String) -> Void)?
+    var onStateChange: (() -> Void)?
 
     public init(prefetchBufferBytes: Int = 1 << 30) {
         let startedAt = ProcessInfo.processInfo.systemUptime
@@ -173,10 +180,11 @@ public final class MpvPlaybackEngine {
     public var state: AVPlaybackState {
         guard handle != nil else { return .failed(errorMessage ?? "libmpv is unavailable.") }
         if let errorMessage { return .failed(errorMessage) }
-        if didReportFileLoaded, boolProperty("eof-reached") {
+        if didReportFileLoaded, isEOFReached {
             return .ended
         }
-        guard boolProperty("idle-active") == false else { return title.isEmpty ? .idle : .loading }
+        if isIdleActive { return title.isEmpty ? .idle : .loading }
+        if !didReportFileLoaded, !title.isEmpty { return .loading }
         guard let paused = lastPause else { return .loading }
         return paused ? .paused : .playing
     }
@@ -205,6 +213,11 @@ public final class MpvPlaybackEngine {
         expectedURL = url.absoluteString
         _ = medina_mpv_poll_timing_events(handle)
         loadBeganAt = Date()
+        bufferingBeganAt = nil
+        isIdleActive = false
+        isEOFReached = false
+        isBuffering = false
+        lastPause = nil
         didReportFileLoaded = false
         didReportPlaybackRestart = false
         didReportFirstFrame = false
@@ -215,6 +228,7 @@ public final class MpvPlaybackEngine {
         audioTracks = []
         subtitleTracks = []
         bufferedRanges = []
+        onStateChange?()
         let commandStartedAt = ProcessInfo.processInfo.systemUptime
         let result = url.absoluteString.withCString { medina_mpv_load(handle, $0) }
         guard result >= 0 else { fail("Unable to open this lesson: \(mpvError(result))"); return }
@@ -226,11 +240,22 @@ public final class MpvPlaybackEngine {
     }
 
     public func play() {
-        if state == .ended { seek(to: 0) }
+        if state == .ended {
+            seek(to: 0)
+            isEOFReached = false
+        }
         setProperty("pause", flag: 0)
+        lastPause = false
+        onStateChange?()
     }
-    public func pause() { setProperty("pause", flag: 1) }
-    public func togglePlayback() { setProperty("pause", flag: state == .playing ? 1 : 0) }
+    public func pause() {
+        setProperty("pause", flag: 1)
+        lastPause = true
+        onStateChange?()
+    }
+    public func togglePlayback() {
+        if state == .playing { pause() } else { play() }
+    }
     public func seek(to seconds: Double) {
         guard seconds.isFinite else { return }
         command(["seek", String(max(0, seconds)), "absolute+exact"])
@@ -260,39 +285,46 @@ public final class MpvPlaybackEngine {
         refreshTask?.cancel()
         refreshTask = nil
         bufferedRanges = []
-        if let renderContext {
-            renderOpenGLContext?.makeCurrentContext()
-            medina_mpv_render_free(renderContext)
-            self.renderContext = nil
-            renderOpenGLContext = nil
-        }
+        isBuffering = false
+        bufferingBeganAt = nil
+        detachRenderer()
         if let handle {
             mpv_terminate_destroy(handle)
             self.handle = nil
         }
     }
 
-    fileprivate func attachRenderer(context: NSOpenGLContext?) -> Bool {
-        guard let handle, let context else { return false }
-        if renderContext != nil, renderOpenGLContext === context { return true }
+    fileprivate func detachRenderer() {
+        renderUpdateSignal?.invalidate()
         if let renderContext {
             renderOpenGLContext?.makeCurrentContext()
             medina_mpv_render_free(renderContext)
             self.renderContext = nil
             renderOpenGLContext = nil
         }
+        renderUpdateSignal = nil
+    }
+
+    fileprivate func attachRenderer(context: NSOpenGLContext?, view: MpvOpenGLView) -> Bool {
+        guard let handle, let context else { return false }
+        if renderContext != nil, renderOpenGLContext === context { return true }
+        detachRenderer()
         context.makeCurrentContext()
         guard let renderer = medina_mpv_render_create(handle) else {
             fail("Could not initialize libmpv's OpenGL renderer.")
             return false
         }
+        let signal = RenderUpdateSignal(view: view)
         renderContext = renderer
         renderOpenGLContext = context
+        renderUpdateSignal = signal
+        medina_mpv_render_set_update_callback(renderer, mpvRenderUpdateCallback,
+                                              Unmanaged.passUnretained(signal).toOpaque())
         return true
     }
 
-    fileprivate func draw(width: Int, height: Int) {
-        guard attachRenderer(context: NSOpenGLContext.current), let renderContext else { return }
+    fileprivate func draw(width: Int, height: Int, view: MpvOpenGLView) {
+        guard attachRenderer(context: NSOpenGLContext.current, view: view), let renderContext else { return }
         let hasNewFrame = medina_mpv_render_draw(renderContext, Int32(width), Int32(height)) != 0
         if hasNewFrame, didReportFileLoaded, !didReportFirstFrame {
             didReportFirstFrame = true
@@ -308,6 +340,13 @@ public final class MpvPlaybackEngine {
 
     private func refresh() {
         guard let handle else { return }
+        let previousState = state
+        let previousBuffering = isBuffering
+        defer {
+            if state != previousState || isBuffering != previousBuffering {
+                onStateChange?()
+            }
+        }
         let timingEvents = medina_mpv_poll_timing_events(handle)
         if timingEvents & Int32(MEDINA_MPV_EVENT_FILE_LOADED) != 0, !didReportFileLoaded {
             didReportFileLoaded = true
@@ -321,22 +360,28 @@ public final class MpvPlaybackEngine {
         }
         let idle = boolProperty("idle-active")
         let reachedEOF = didReportFileLoaded && boolProperty("eof-reached")
+        isIdleActive = idle
+        isEOFReached = reachedEOF
         let idleOutcome = Self.idleOutcome(titleIsEmpty: title.isEmpty,
                                            loadElapsed: Date().timeIntervalSince(loadBeganAt),
                                            didLoadMedia: didReportFileLoaded,
                                            reachedEOF: reachedEOF)
         if idleOutcome == .naturalEnd, !didReportEnd {
             didReportEnd = true
+            isBuffering = false
+            bufferingBeganAt = nil
             onNaturalEnd?()
             return
         }
         if idle {
+            isBuffering = false
+            bufferingBeganAt = nil
             if idleOutcome == .failedToOpen, errorMessage == nil {
                 fail("libmpv could not open this lesson. Check the media source or connection.")
             }
             return
         }
-        if !didAttachSubtitles, let expectedURL,
+        if didReportFileLoaded, !didAttachSubtitles, let expectedURL,
            expectedURL.withCString({ medina_mpv_path_matches(handle, $0) }) != 0 {
             didAttachSubtitles = true
             for subtitle in pendingSubtitles {
@@ -352,6 +397,19 @@ public final class MpvPlaybackEngine {
         let normalizedRanges = Self.normalizedBufferedRanges(ranges, duration: lastDuration)
         if normalizedRanges != bufferedRanges { bufferedRanges = normalizedRanges }
         lastPause = boolProperty("pause")
+        let buffering = didReportFileLoaded && boolProperty("paused-for-cache")
+        if buffering != isBuffering {
+            isBuffering = buffering
+            let cacheSeconds = numberProperty("demuxer-cache-duration") ?? 0
+            if buffering {
+                bufferingBeganAt = Date()
+                onDiagnostic?(false, "Playback buffering at \(Int(lastPosition))s (cache=\(String(format: "%.1f", cacheSeconds))s)")
+            } else {
+                let elapsed = bufferingBeganAt.map { Int(Date().timeIntervalSince($0) * 1_000) } ?? 0
+                bufferingBeganAt = nil
+                onDiagnostic?(false, "Playback resumed after buffering for \(elapsed) ms at \(Int(lastPosition))s (cache=\(String(format: "%.1f", cacheSeconds))s)")
+            }
+        }
         isSeekableValue = boolProperty("seekable")
         volumeValue = Float((numberProperty("volume") ?? 100) / 100)
         mutedValue = boolProperty("mute")
@@ -467,6 +525,9 @@ public final class MpvPlaybackEngine {
     }
     private func fail(_ message: String) {
         errorMessage = message
+        isBuffering = false
+        bufferingBeganAt = nil
+        onStateChange?()
         onDiagnostic?(false, message)
     }
     private func mpvError(_ code: Int32) -> String { String(cString: mpv_error_string(code)) }
@@ -503,6 +564,7 @@ public final class PlaybackSession {
         }
     }
     public var state: AVPlaybackState { mpvEngine?.state ?? .idle }
+    public var isBuffering: Bool { mpvEngine?.isBuffering ?? false }
     public var currentTime: Double { mpvEngine?.currentTime ?? 0 }
     public var duration: Double { mpvEngine?.duration ?? 0 }
     public var knownDuration: Double? { mpvEngine?.knownDuration }
@@ -519,15 +581,26 @@ public final class PlaybackSession {
                      prefetchBufferBytes: Int = 1 << 30, sourceExtension: String? = nil) {
         self.title = title
         seekPreview.load(url: url, sourceExtension: sourceExtension ?? (url.pathExtension.isEmpty ? nil : url.pathExtension))
+        seekPreview.setPlaybackActive(true)
         let engine = ensureMpv(prefetchBufferBytes: prefetchBufferBytes)
         engine.load(url: url, title: title, subtitles: subtitles, resumeAt: resumeAt)
         engine.setSpeed(speedPreference)
         engine.setVolume(volumePreference)
         if engine.isMuted != mutePreference { engine.toggleMute() }
+        synchronizeSeekPreviewPlaybackState()
     }
-    public func play() { mpvEngine?.play() }
-    public func pause() { mpvEngine?.pause() }
-    public func togglePlayback() { mpvEngine?.togglePlayback() }
+    public func play() {
+        mpvEngine?.play()
+        synchronizeSeekPreviewPlaybackState()
+    }
+    public func pause() {
+        mpvEngine?.pause()
+        synchronizeSeekPreviewPlaybackState()
+    }
+    public func togglePlayback() {
+        mpvEngine?.togglePlayback()
+        synchronizeSeekPreviewPlaybackState()
+    }
     public func seek(to seconds: Double) { mpvEngine?.seek(to: seconds) }
     public func skip(by seconds: Double) { mpvEngine?.skip(by: seconds) }
     public func setSpeed(_ speed: Float) {
@@ -559,11 +632,17 @@ public final class PlaybackSession {
         if let mpvEngine { await mpvEngine.shutdown() }
         mpvEngine = nil
     }
+    private func synchronizeSeekPreviewPlaybackState() {
+        let active = state == .loading || state == .playing || isBuffering
+        seekPreview.setPlaybackActive(active)
+    }
+
     private func ensureMpv(prefetchBufferBytes: Int) -> MpvPlaybackEngine {
         if let mpvEngine { return mpvEngine }
         let engine = MpvPlaybackEngine(prefetchBufferBytes: prefetchBufferBytes)
         engine.onNaturalEnd = onNaturalEnd
         engine.onDiagnostic = onDiagnostic
+        engine.onStateChange = { [weak self] in self?.synchronizeSeekPreviewPlaybackState() }
         onDiagnostic?(false, engine.usedPrewarmedClient
             ? "Using preinitialized libmpv client (attach time \(Int(engine.initializationDurationMilliseconds)) ms)"
             : "libmpv client initialized in \(Int(engine.initializationDurationMilliseconds)) ms")
@@ -602,10 +681,50 @@ private struct MpvVideoRepresentable: NSViewRepresentable {
     func updateNSView(_ nsView: MpvOpenGLView, context: Context) { nsView.needsDisplay = true }
 }
 
+private final class RenderUpdateSignal: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending = false
+    private weak var view: MpvOpenGLView?
+
+    @MainActor
+    init(view: MpvOpenGLView) {
+        self.view = view
+    }
+
+    func invalidate() {
+        lock.withLock {
+            pending = true
+            view = nil
+        }
+    }
+
+    func scheduleRedraw() {
+        let shouldDispatch: Bool = lock.withLock {
+            guard !pending, view != nil else { return false }
+            pending = true
+            return true
+        }
+        guard shouldDispatch else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let target: MpvOpenGLView? = self.lock.withLock {
+                self.pending = false
+                return self.view
+            }
+            target?.needsDisplay = true
+        }
+    }
+}
+
+private func mpvRenderUpdateCallback(_ context: UnsafeMutableRawPointer?) {
+    guard let context else { return }
+    let signal = Unmanaged<RenderUpdateSignal>.fromOpaque(context).takeUnretainedValue()
+    signal.scheduleRedraw()
+}
+
 @MainActor
 private final class MpvOpenGLView: NSOpenGLView {
     private let session: PlaybackSession
-    private var refreshTimer: Timer?
     init?(session: PlaybackSession) {
         self.session = session
         let attributes: [NSOpenGLPixelFormatAttribute] = [
@@ -623,28 +742,19 @@ private final class MpvOpenGLView: NSOpenGLView {
     override func prepareOpenGL() {
         super.prepareOpenGL()
         openGLContext?.makeCurrentContext()
-        _ = session.mpvEngine?.attachRenderer(context: openGLContext)
-        refreshTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let state = self.session.state
-                guard state == .playing || state == .loading else { return }
-                self.needsDisplay = true
-            }
-        }
+        _ = session.mpvEngine?.attachRenderer(context: openGLContext, view: self)
     }
     override func draw(_ dirtyRect: NSRect) {
         guard let context = openGLContext else { return }
         context.makeCurrentContext()
         let scale = window?.backingScaleFactor ?? 1
-        session.mpvEngine?.draw(width: Int(bounds.width * scale), height: Int(bounds.height * scale))
+        session.mpvEngine?.draw(width: Int(bounds.width * scale), height: Int(bounds.height * scale), view: self)
         context.flushBuffer()
         session.mpvEngine?.reportSwap()
     }
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil {
-            refreshTimer?.invalidate()
-            refreshTimer = nil
+            session.mpvEngine?.detachRenderer()
         }
         super.viewWillMove(toWindow: newWindow)
     }

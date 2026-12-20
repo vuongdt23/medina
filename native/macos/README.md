@@ -85,10 +85,12 @@ Focus mode hides navigation and uses dark appearance in non-compact windows.
 
 ## Seek previews
 
-Hover or drag the playback timeline to see a timestamp and an on-demand frame.
-The native client uses a separate AVFoundation image generator, never seeking or
-snapshotting the active libmpv player. No server thumbnail endpoint, external
-ffmpeg tool, or pre-generated storyboard is required.
+When paused, hover or drag the playback timeline to see a timestamp and an
+on-demand frame. While media is loading or playing, the timeline shows the time
+only and does not open a second decoder; this keeps thumbnail reads from competing
+with the active stream. The native client never seeks or snapshots the active
+libmpv player. No server thumbnail endpoint, external ffmpeg tool, or
+pre-generated storyboard is required.
 
 Requests are quantized to one-second buckets, with one decode in flight and only
 the newest pending target retained. A per-lesson, 60-image LRU cache avoids repeat
@@ -178,11 +180,13 @@ Manual acceptance checklist (requires the app and playable course media):
 12. Check light/dark appearance, keyboard navigation, and VoiceOver. Hidden
     course navigation must not retain interactive controls in the tab order.
 
-13. Hover across the timeline, then drag rapidly forwards/backwards. Previews
-    must follow the target without moving the playback clock until release.
-    Keep the pointer still over the slider for more than three seconds: controls
-    and preview must remain visible. Verify endpoint alignment and a bubble that
-    stays within the controls at compact and wide widths.
+13. While playing, hover and drag the timeline: it should show time feedback
+    without launching thumbnail decoding or interrupting playback. Pause, then
+    hover and drag rapidly forwards/backwards; previews must follow the target
+    without moving the playback clock until release. Keep the pointer still over
+    the slider for more than three seconds: controls and preview must remain
+    visible. Verify endpoint alignment and a bubble that stays within the controls
+    at compact and wide widths.
 14. Leave the timeline or switch lessons while a preview is loading. No old
     thumbnail may appear in the new lesson. Revisit a cached position, test a
     remote HTTP lesson, and check the loading/error states for unsupported media.

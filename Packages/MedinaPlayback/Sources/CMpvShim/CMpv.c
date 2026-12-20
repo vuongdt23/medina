@@ -21,16 +21,24 @@ mpv_render_context *medina_mpv_render_create(mpv_handle *handle) {
     return context;
 }
 
+void medina_mpv_render_set_update_callback(mpv_render_context *context,
+                                           mpv_render_update_fn callback,
+                                           void *callback_ctx) {
+    if (context) mpv_render_context_set_update_callback(context, callback, callback_ctx);
+}
+
 int medina_mpv_render_draw(mpv_render_context *context, int width, int height) {
     if (!context || width <= 0 || height <= 0) return 0;
     mpv_opengl_fbo fbo = { .fbo = 0, .w = width, .h = height, .internal_format = 0 };
     int flip_y = 1;
+    int block_for_target_time = 0;
     mpv_render_param params[] = {
         { MPV_RENDER_PARAM_OPENGL_FBO, &fbo },
         { MPV_RENDER_PARAM_FLIP_Y, &flip_y },
+        { MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &block_for_target_time },
         { MPV_RENDER_PARAM_INVALID, NULL }
     };
-    unsigned int flags = mpv_render_context_update(context);
+    uint64_t flags = mpv_render_context_update(context);
     mpv_render_context_render(context, params);
     return (flags & MPV_RENDER_UPDATE_FRAME) != 0;
 }
@@ -58,7 +66,9 @@ void medina_mpv_render_report_swap(mpv_render_context *context) {
 }
 
 void medina_mpv_render_free(mpv_render_context *context) {
-    if (context) mpv_render_context_free(context);
+    if (!context) return;
+    mpv_render_context_set_update_callback(context, NULL, NULL);
+    mpv_render_context_free(context);
 }
 
 int medina_mpv_load(mpv_handle *handle, const char *url) {
@@ -182,6 +192,7 @@ int medina_mpv_get_track(mpv_handle *handle, int index, char *id, int id_size,
 
 /* ---- Thumbfast-style thumbnailer ---------------------------------------- */
 
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <time.h>
 #include <stdint.h>
@@ -192,6 +203,7 @@ struct medina_thumbnailer {
     int failed;
     int configured_w;
     int configured_h;
+    _Atomic int cancelled;
     char *url;
 };
 
@@ -201,13 +213,21 @@ static double thumb_now_ms(void) {
     return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
 }
 
+static void thumb_stop_stream(struct medina_thumbnailer *t) {
+    if (!t || !t->handle) return;
+    const char *stop_args[] = { "stop", NULL };
+    mpv_command(t->handle, stop_args);
+}
+
 /* Waits for a specific event; returns 1 when seen, 0 on timeout, -1 when the
- * source failed to open or the instance shut down. */
+ * source failed to open or the instance shut down, -2 when cancelled. */
 static int thumb_wait_event(struct medina_thumbnailer *t, mpv_event_id want, double deadline) {
     while (1) {
+        if (atomic_load(&t->cancelled)) return -2;
         double remaining = deadline - thumb_now_ms();
         if (remaining <= 0) return 0;
         const mpv_event *event = mpv_wait_event(t->handle, remaining / 1000.0);
+        if (atomic_load(&t->cancelled)) return -2;
         if (!event || event->event_id == MPV_EVENT_NONE) continue;
         if (event->event_id == want) return 1;
         if (event->event_id == MPV_EVENT_END_FILE) {
@@ -216,6 +236,13 @@ static int thumb_wait_event(struct medina_thumbnailer *t, mpv_event_id want, dou
         }
         if (event->event_id == MPV_EVENT_SHUTDOWN) return -1;
     }
+}
+
+void medina_thumb_cancel(medina_thumbnailer *thumb) {
+    struct medina_thumbnailer *t = thumb;
+    if (!t) return;
+    atomic_store(&t->cancelled, 1);
+    if (t->handle) mpv_wakeup(t->handle);
 }
 
 static void thumb_opt(mpv_handle *h, const char *k, const char *v) { mpv_set_option_string(h, k, v); }
@@ -278,11 +305,13 @@ static int thumb_configure_scale(struct medina_thumbnailer *t, int max_w, int ma
 }
 
 static int thumb_ensure_loaded(struct medina_thumbnailer *t, double deadline) {
+    if (atomic_load(&t->cancelled)) { thumb_stop_stream(t); return MEDINA_THUMB_ERR_CANCELLED; }
     if (t->failed) return MEDINA_THUMB_ERR_OPEN;
     if (t->loaded) return MEDINA_THUMB_OK;
     const char *args[] = { "loadfile", t->url, "replace", NULL };
     if (mpv_command(t->handle, args) < 0) { t->failed = 1; return MEDINA_THUMB_ERR_OPEN; }
     int seen = thumb_wait_event(t, MPV_EVENT_FILE_LOADED, deadline);
+    if (seen == -2) { thumb_stop_stream(t); return MEDINA_THUMB_ERR_CANCELLED; }
     if (seen < 0) { t->failed = 1; return MEDINA_THUMB_ERR_OPEN; }
     if (seen == 0) return MEDINA_THUMB_ERR_TIMEOUT;
     char *vid = mpv_get_property_string(t->handle, "vid");
@@ -300,17 +329,11 @@ static int64_t thumb_node_int(mpv_node_list *list, const char *key) {
     return 0;
 }
 
-int medina_thumb_prepare(medina_thumbnailer *thumb, int max_w, int max_h, int timeout_ms) {
-    struct medina_thumbnailer *t = thumb;
-    if (!t || !t->handle) return MEDINA_THUMB_ERR_CREATE;
-    if (thumb_configure_scale(t, max_w, max_h) < 0) return MEDINA_THUMB_ERR_RENDER;
-    return thumb_ensure_loaded(t, thumb_now_ms() + (timeout_ms > 0 ? timeout_ms : 30000));
-}
-
 int medina_thumb_render(medina_thumbnailer *thumb, double seconds, int max_w, int max_h,
                         unsigned char *out, int *out_w, int *out_h, double *out_pos, int timeout_ms) {
     struct medina_thumbnailer *t = thumb;
     if (!t || !t->handle || !out || max_w <= 0 || max_h <= 0) return MEDINA_THUMB_ERR_RENDER;
+    if (atomic_load(&t->cancelled)) { thumb_stop_stream(t); return MEDINA_THUMB_ERR_CANCELLED; }
     double deadline = thumb_now_ms() + (timeout_ms > 0 ? timeout_ms : 8000);
     if (thumb_configure_scale(t, max_w, max_h) < 0) return MEDINA_THUMB_ERR_RENDER;
     int status = thumb_ensure_loaded(t, deadline);
@@ -321,6 +344,7 @@ int medina_thumb_render(medina_thumbnailer *thumb, double seconds, int max_w, in
     const char *seek[] = { "seek", target, "absolute+keyframes", NULL };
     if (mpv_command(t->handle, seek) < 0) return MEDINA_THUMB_ERR_RENDER;
     int seen = thumb_wait_event(t, MPV_EVENT_PLAYBACK_RESTART, deadline);
+    if (seen == -2) { thumb_stop_stream(t); return MEDINA_THUMB_ERR_CANCELLED; }
     if (seen < 0) { t->failed = 1; return MEDINA_THUMB_ERR_OPEN; }
     if (seen == 0) return MEDINA_THUMB_ERR_TIMEOUT;
 

@@ -494,8 +494,9 @@ func (s *Server) thumbnail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("itemID")
-	items, err := s.items(r)
+	found, ok, err := s.store.ItemByID(r.Context(), s.libraryID, id)
 	if err != nil {
+		s.logger.Error("resolve thumbnail item", "item_id", id, "path", r.URL.Path, "error", err)
 		writeError(w, 500, "internal_error", "Could not resolve thumbnail.")
 		return
 	}
@@ -504,11 +505,8 @@ func (s *Server) thumbnail(w http.ResponseWriter, r *http.Request) {
 		wantedType = "lesson"
 	}
 	var item *scanner.Item
-	for i := range items {
-		if items[i].ID == id && items[i].Type == wantedType {
-			item = &items[i]
-			break
-		}
+	if ok && found.Type == wantedType {
+		item = &found
 	}
 	if item == nil || !thumbnailable(*item) {
 		writeError(w, 404, "item_not_found", "Thumbnail not found.")
@@ -878,17 +876,15 @@ func (s *Server) courseProgress(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("itemID")
-	items, err := s.items(r)
+	found, ok, err := s.store.ItemByID(r.Context(), s.libraryID, id)
 	if err != nil {
+		s.logger.Error("resolve preview asset", "item_id", id, "path", r.URL.Path, "error", err)
 		writeError(w, 500, "internal_error", "Could not resolve asset.")
 		return
 	}
 	var item *scanner.Item
-	for i := range items {
-		if items[i].ID == id && items[i].Type == "asset" {
-			item = &items[i]
-			break
-		}
+	if ok && found.Type == "asset" {
+		item = &found
 	}
 	if item == nil {
 		writeError(w, 404, "item_not_found", "Asset not found.")
@@ -1055,21 +1051,16 @@ func safeRelativePath(path string) bool {
 }
 func (s *Server) content(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("itemID")
-	items, e := s.items(r)
+	found, ok, e := s.store.ItemByID(r.Context(), s.libraryID, id)
 	if e != nil {
+		s.logger.Error("resolve content item", "item_id", id, "path", r.URL.Path, "error", e)
 		writeError(w, 500, "internal_error", "Could not resolve content.")
 		return
 	}
 	var item *scanner.Item
 	wantsLesson := strings.HasPrefix(r.URL.Path, "/api/v1/lessons/")
-	for i := range items {
-		if items[i].ID != id {
-			continue
-		}
-		if wantsLesson && items[i].Type == "lesson" || !wantsLesson && (items[i].Type == "asset" || items[i].Type == "subtitle") {
-			item = &items[i]
-			break
-		}
+	if ok && (wantsLesson && found.Type == "lesson" || !wantsLesson && (found.Type == "asset" || found.Type == "subtitle")) {
+		item = &found
 	}
 	if item == nil {
 		writeError(w, 404, "item_not_found", "Content not found.")

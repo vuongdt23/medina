@@ -656,3 +656,82 @@ func TestLessonProgressRoundTripAndCourseAggregation(t *testing.T) {
 		t.Fatal("aggregation missing the completed lesson")
 	}
 }
+
+func TestContentEndpointUsesDirectLookupAndLogsLookupErrors(t *testing.T) {
+	root := t.TempDir()
+	course := filepath.Join(root, "Course")
+	if err := os.MkdirAll(course, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte("0123456789abcdef")
+	if err := os.WriteFile(filepath.Join(course, "01 - Intro.mp4"), payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store, err := sqlite.Open(filepath.Join(t.TempDir(), "content-lookup.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	server, err := New(config.Config{BindAddress: "127.0.0.1:0", ContentRoot: root, LibraryName: "Test"}, store, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Scan(context.Background(), "library_default", root); err != nil {
+		t.Fatal(err)
+	}
+	items, err := store.Items(context.Background(), "library_default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lessonID string
+	for _, it := range items {
+		if it.Type == "lesson" {
+			lessonID = it.ID
+			break
+		}
+	}
+	if lessonID == "" {
+		t.Fatal("expected scanned lesson")
+	}
+
+	// Direct ItemByID lookup returns the lesson and reports missing IDs cleanly.
+	item, ok, err := store.ItemByID(context.Background(), "library_default", lessonID)
+	if err != nil || !ok || item.ID != lessonID {
+		t.Fatalf("ItemByID(%q) = (%+v, %v, %v), want found", lessonID, item, ok, err)
+	}
+	if _, ok, err := store.ItemByID(context.Background(), "library_default", "does-not-exist"); err != nil || ok {
+		t.Fatalf("ItemByID(missing) = (_, %v, %v), want (false, nil)", ok, err)
+	}
+
+	// Range request returns 206 Partial Content with Accept-Ranges: bytes.
+	rangeReq := httptest.NewRequest(http.MethodGet, "/api/v1/lessons/"+lessonID+"/content", nil)
+	rangeReq.Header.Set("Range", "bytes=0-3")
+	rangeRec := httptest.NewRecorder()
+	server.Handler().ServeHTTP(rangeRec, rangeReq)
+	if rangeRec.Code != http.StatusPartialContent {
+		t.Fatalf("range request: expected 206, got %d (%s)", rangeRec.Code, rangeRec.Body.String())
+	}
+	if rangeRec.Header().Get("Accept-Ranges") != "bytes" {
+		t.Fatalf("expected Accept-Ranges: bytes, got %q", rangeRec.Header().Get("Accept-Ranges"))
+	}
+	if rangeRec.Body.String() != "0123" {
+		t.Fatalf("expected partial body 0123, got %q", rangeRec.Body.String())
+	}
+
+	// A failed lookup (e.g. canceled request context) logs the underlying error.
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	errReq := httptest.NewRequest(http.MethodGet, "/api/v1/lessons/"+lessonID+"/content", nil).WithContext(canceledCtx)
+	errRec := httptest.NewRecorder()
+	server.Handler().ServeHTTP(errRec, errReq)
+	if errRec.Code != http.StatusInternalServerError {
+		t.Fatalf("canceled lookup: expected 500, got %d", errRec.Code)
+	}
+	logged := logBuf.String()
+	if !strings.Contains(logged, "resolve content item") || !strings.Contains(logged, "context canceled") {
+		t.Fatalf("expected underlying lookup error in server logs, got: %s", logged)
+	}
+}

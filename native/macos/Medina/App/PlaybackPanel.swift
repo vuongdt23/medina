@@ -42,10 +42,10 @@ struct PlaybackPanel: View {
                         mpvControls(compact: compact)
                             .transition(.opacity)
                     }
-                    if engine.state == .loading {
+                    if engine.state == .loading || (engine.state == .playing && engine.isBuffering) {
                         VStack(spacing: 10) {
                             ProgressView().controlSize(.regular).tint(.white)
-                            Text("Opening lesson…")
+                            Text(engine.state == .loading ? "Opening lesson…" : "Buffering…")
                                 .font(Theme.body(12, .medium))
                                 .foregroundStyle(.white.opacity(0.85))
                         }
@@ -113,8 +113,12 @@ struct PlaybackPanel: View {
             }
             .background { keyboardShortcuts }
             .onChange(of: engine.state) { _, state in
+                synchronizeSeekPreviewPlaybackState()
                 if state == .playing { scheduleMpvControlsHide() }
                 else { revealMpvControls() }
+            }
+            .onChange(of: engine.isBuffering) { _, _ in
+                synchronizeSeekPreviewPlaybackState()
             }
             .onChange(of: engine.isSeekable) { _, seekable in
                 if !seekable { updateSeekPreview(nil) }
@@ -128,7 +132,10 @@ struct PlaybackPanel: View {
                 isScrubbing = false
                 hoverTime = nil
             }
-            .onAppear { scheduleMpvControlsHide() }
+            .onAppear {
+                synchronizeSeekPreviewPlaybackState()
+                scheduleMpvControlsHide()
+            }
             .onDisappear {
                 hideControlsTask?.cancel()
                 feedbackTask?.cancel()
@@ -369,8 +376,20 @@ struct PlaybackPanel: View {
         }
         let target = min(max(0, duration.nextDown), max(0, time))
         hoverTime = target
-        engine.seekPreview.request(at: target)
+        if engine.state == .playing || engine.state == .loading || engine.isBuffering {
+            engine.seekPreview.setPlaybackActive(true)
+        } else {
+            engine.seekPreview.request(at: target)
+        }
         revealMpvControls()
+    }
+
+    private func synchronizeSeekPreviewPlaybackState() {
+        let playbackActive = engine.state == .playing || engine.state == .loading || engine.isBuffering
+        engine.seekPreview.setPlaybackActive(playbackActive)
+        if !playbackActive, let hoverTime {
+            engine.seekPreview.request(at: hoverTime)
+        }
     }
 
     private var seekPreviewBubble: some View {
@@ -380,8 +399,8 @@ struct PlaybackPanel: View {
                 let x = min(max(0, geometry.size.width - width),
                             max(0, geometry.size.width * hoverTime / max(engine.duration, 1) - width / 2))
                 let image = engine.seekPreview.imageData.flatMap { NSImage(data: $0) }
-                if !engine.seekPreview.isAvailable {
-                    // No frames for this format: a compact time-only bubble.
+                if engine.seekPreview.isPlaybackActive || !engine.seekPreview.isAvailable {
+                    // Keep time feedback responsive without decoding beside active playback.
                     let compactWidth: CGFloat = 76
                     let cx = min(max(0, geometry.size.width - compactWidth),
                                  max(0, geometry.size.width * hoverTime / max(engine.duration, 1) - compactWidth / 2))

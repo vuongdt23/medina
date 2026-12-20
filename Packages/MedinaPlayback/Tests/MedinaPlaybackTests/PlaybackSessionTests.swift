@@ -85,4 +85,51 @@ final class PlaybackSessionTests: XCTestCase {
         session.adjustVolume(by: -2)
         XCTAssertEqual(session.volume, 0)
     }
+
+    func testSessionLoadSuppressesSeekPreviewsUntilPausedAndResumesSuppressingOnPlay() async throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let fixtureURL = root.appendingPathComponent("testdata/Go Fundamentals/01 - Getting Started/01 - Welcome.mp4")
+
+        let session = PlaybackSession()
+        session.setVolume(0)
+        session.load(url: fixtureURL, title: "Welcome", sourceExtension: "mp4")
+
+        // Immediately upon load, playback is active (loading) and previews must be suppressed.
+        XCTAssertEqual(session.state, .loading)
+        XCTAssertTrue(session.seekPreview.isPlaybackActive)
+        session.seekPreview.request(at: 0)
+        XCTAssertNil(session.seekPreview.imageData)
+
+        for _ in 0..<200 {
+            if session.state == .playing { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(session.state, .playing)
+        XCTAssertTrue(session.seekPreview.isPlaybackActive)
+        session.seekPreview.request(at: 0)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertNil(session.seekPreview.imageData)
+
+        // Pausing allows frame previews.
+        session.pause()
+        XCTAssertEqual(session.state, .paused)
+        XCTAssertFalse(session.seekPreview.isPlaybackActive)
+        session.seekPreview.request(at: 0)
+        for _ in 0..<200 {
+            if session.seekPreview.imageData != nil || session.seekPreview.lastError != nil { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertNil(session.seekPreview.lastError)
+        XCTAssertNotNil(session.seekPreview.imageData)
+
+        // Resuming playback suppresses previews again and clears the active preview image.
+        session.play()
+        XCTAssertEqual(session.state, .playing)
+        XCTAssertTrue(session.seekPreview.isPlaybackActive)
+        XCTAssertNil(session.seekPreview.imageData)
+
+        await session.shutdown()
+    }
 }

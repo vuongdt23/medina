@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import Darwin
 @testable import MedinaPlayback
 
 private actor ControlledThumbnails {
@@ -56,7 +57,155 @@ final class SeekPreviewControllerTests: XCTestCase {
         XCTAssertEqual(factoryCalls, 0)
         preview.load(url: URL(string: "https://example.invalid/lesson")!, sourceExtension: "mp4")
         XCTAssertTrue(preview.isAvailable)
+        XCTAssertEqual(factoryCalls, 0)
+        preview.request(at: 0)
         XCTAssertEqual(factoryCalls, 1)
+        preview.unload()
+    }
+
+    func testDecoderIsLazyAndRequestsAreSuppressedDuringPlayback() async throws {
+        let decoder = ControlledThumbnails()
+        var factoryCalls = 0
+        let preview = SeekPreviewController(cacheLimit: 2) { _ in
+            factoryCalls += 1
+            return { try await decoder.generate($0) }
+        }
+        preview.load(url: url)
+        XCTAssertEqual(factoryCalls, 0)
+
+        preview.setPlaybackActive(true)
+        preview.request(at: 4)
+        XCTAssertTrue(preview.isPlaybackActive)
+        XCTAssertEqual(factoryCalls, 0)
+        let timesWhilePlaying = await decoder.times
+        XCTAssertEqual(timesWhilePlaying, [])
+
+        preview.setPlaybackActive(false)
+        preview.request(at: 4)
+        XCTAssertEqual(factoryCalls, 1)
+        try await waitUntil { await decoder.times == [4] }
+        await decoder.finish("paused preview")
+        try await waitUntil { preview.imageData == Data("paused preview".utf8) }
+        preview.unload()
+    }
+
+    func testStartingPlaybackDismissesInFlightPreviewAndDropsPendingTargets() async throws {
+        let decoder = ControlledThumbnails()
+        let preview = SeekPreviewController(cacheLimit: 2) { _ in
+            { try await decoder.generate($0) }
+        }
+        preview.load(url: url)
+        preview.request(at: 1)
+        try await waitUntil { await decoder.times == [1] }
+
+        preview.setPlaybackActive(true)
+        preview.request(at: 2)
+        await decoder.finish("must not display while playing")
+        try await Task.sleep(for: .milliseconds(10))
+        XCTAssertTrue(preview.isPlaybackActive)
+        XCTAssertNil(preview.imageData)
+        let timesAfterCancelledPreview = await decoder.times
+        XCTAssertEqual(timesAfterCancelledPreview, [1])
+
+        preview.setPlaybackActive(false)
+        preview.request(at: 2)
+        try await waitUntil { await decoder.times == [1, 2] }
+        await decoder.finish("paused again")
+        try await waitUntil { preview.imageData == Data("paused again".utf8) }
+        preview.unload()
+    }
+
+    func testResumingPlaybackTearsDownDecoderWhilePreservingCachedFrames() async throws {
+        let decoder = ControlledThumbnails()
+        var factoryCalls = 0
+        let preview = SeekPreviewController(cacheLimit: 4) { _ in
+            factoryCalls += 1
+            return { try await decoder.generate($0) }
+        }
+        preview.load(url: url)
+
+        preview.request(at: 4)
+        XCTAssertEqual(factoryCalls, 1)
+        try await waitUntil { await decoder.times == [4] }
+        await decoder.finish("frame-4")
+        try await waitUntil { preview.imageData == Data("frame-4".utf8) }
+
+        // Resuming playback must tear down the background decoder so no second
+        // open stream remains active while playing.
+        preview.setPlaybackActive(true)
+        XCTAssertNil(preview.imageData)
+
+        // Pausing again serves already-cached frames without re-creating the decoder.
+        preview.setPlaybackActive(false)
+        preview.request(at: 4)
+        XCTAssertEqual(preview.imageData, Data("frame-4".utf8))
+        XCTAssertEqual(factoryCalls, 1)
+
+        // Only an uncached paused request lazily creates a fresh decoder.
+        preview.request(at: 8)
+        XCTAssertEqual(factoryCalls, 2)
+        try await waitUntil { await decoder.times == [4, 8] }
+        await decoder.finish("frame-8")
+        try await waitUntil { preview.imageData == Data("frame-8".utf8) }
+        preview.unload()
+    }
+
+    func testCancelledDecodeDoesNotRecordFailureAndRecoversOnNextPausedRequest() async throws {
+        let decoder = ControlledThumbnails()
+        var factoryCalls = 0
+        var diagnostics: [String] = []
+        let preview = SeekPreviewController(cacheLimit: 2) { _ in
+            factoryCalls += 1
+            return { try await decoder.generate($0) }
+        }
+        preview.onDiagnostic = { _, message in diagnostics.append(message) }
+        preview.load(url: url)
+        preview.request(at: 3)
+        XCTAssertEqual(factoryCalls, 1)
+        try await waitUntil { await decoder.times == [3] }
+
+        preview.setPlaybackActive(true)
+        await decoder.fail(MpvThumbnailError.cancelled)
+        try await Task.sleep(for: .milliseconds(10))
+
+        XCTAssertNil(preview.lastError)
+        XCTAssertTrue(diagnostics.filter { $0.contains("Seek preview failed") }.isEmpty)
+
+        preview.setPlaybackActive(false)
+        preview.request(at: 3)
+        XCTAssertEqual(factoryCalls, 2)
+        try await waitUntil { await decoder.times == [3, 3] }
+        await decoder.finish("recovered-after-cancel")
+        try await waitUntil { preview.imageData == Data("recovered-after-cancel".utf8) }
+        preview.unload()
+    }
+
+    func testMpvThumbnailerCancelsBlockedRequestPromptly() async throws {
+        // Start a local TCP listener that accepts connections and never sends an
+        // HTTP response, simulating a stalled remote server during open.
+        let listener = try ProcessInfo.processInfo.environment["SKIP_NET_CANCEL"] == nil
+            ? StallingTCPListener() : nil
+        guard let listener else { return }
+        defer { listener.stop() }
+
+        let thumbnailer = MpvThumbnailer(url: listener.url)
+        let started = ProcessInfo.processInfo.systemUptime
+        let task = Task {
+            try await thumbnailer.frame(at: 10)
+        }
+        try await Task.sleep(for: .milliseconds(150))
+        task.cancel()
+
+        do {
+            _ = try await task.value
+            XCTFail("Expected cancelled thumbnail request to throw")
+        } catch let error as MpvThumbnailError {
+            XCTAssertEqual(error, .cancelled)
+        } catch is CancellationError {
+            // Also acceptable cooperative cancellation.
+        }
+        let elapsed = ProcessInfo.processInfo.systemUptime - started
+        XCTAssertLessThan(elapsed, 5.0, "Cancelled thumbnail open should abort promptly rather than waiting for network timeout")
     }
 
     func testCoalescesRequestsRejectsStaleFrameAndCachesBySecond() async throws {
@@ -244,7 +393,7 @@ final class SeekPreviewControllerTests: XCTestCase {
         await decoder.fail(failure)
         try await waitUntil { preview.lastError != nil }
 
-        let sourceLog = try XCTUnwrap(diagnostics.first { $0.contains("Seek preview source loaded") })
+        let sourceLog = try XCTUnwrap(diagnostics.first { $0.contains("Seek preview source registered") })
         let failureLogs = diagnostics.filter { $0.contains("Seek preview failed") }
         XCTAssertEqual(failureLogs.count, 1)
         XCTAssertTrue(failureLogs[0].contains("AVFoundationErrorDomain(-11828)"))
@@ -281,4 +430,78 @@ final class SeekPreviewControllerTests: XCTestCase {
         await session.shutdown()
         XCTAssertNil(session.seekPreview.imageData)
     }
+}
+
+private final class StallingTCPListener: @unchecked Sendable {
+    private let listenFD: Int32
+    private let queue = DispatchQueue(label: "com.medina.test.stalling-listener")
+    private let lock = NSLock()
+    private var acceptedFDs: [Int32] = []
+    private var stopped = false
+    let url: URL
+
+    init() throws {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw POSIXError(.EIO) }
+        var yes: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bound == 0, listen(fd, 4) == 0 else {
+            close(fd)
+            throw POSIXError(.EADDRINUSE)
+        }
+        var actual = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let gotName = withUnsafeMutablePointer(to: &actual) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getsockname(fd, $0, &length)
+            }
+        }
+        guard gotName == 0 else {
+            close(fd)
+            throw POSIXError(.EIO)
+        }
+        let port = Int(UInt16(bigEndian: actual.sin_port))
+        self.listenFD = fd
+        self.url = URL(string: "http://127.0.0.1:\(port)/stalled-lesson.mp4")!
+        queue.async { [weak self] in self?.acceptLoop() }
+    }
+
+    private func acceptLoop() {
+        while true {
+            let client = accept(listenFD, nil, nil)
+            if client < 0 { break }
+            let isStopped: Bool = lock.withLock {
+                if stopped { return true }
+                acceptedFDs.append(client)
+                return false
+            }
+            if isStopped {
+                close(client)
+                break
+            }
+        }
+    }
+
+    func stop() {
+        let fds: [Int32] = lock.withLock {
+            stopped = true
+            let current = acceptedFDs
+            acceptedFDs.removeAll()
+            return current
+        }
+        close(listenFD)
+        for fd in fds { close(fd) }
+    }
+
+    deinit { stop() }
 }

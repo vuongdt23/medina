@@ -7,6 +7,9 @@ extern "C" {
 #endif
 
 mpv_render_context *medina_mpv_render_create(mpv_handle *handle);
+void medina_mpv_render_set_update_callback(mpv_render_context *context,
+                                           mpv_render_update_fn callback,
+                                           void *callback_ctx);
 int medina_mpv_render_draw(mpv_render_context *context, int width, int height);
 void medina_mpv_render_report_swap(mpv_render_context *context);
 void medina_mpv_render_free(mpv_render_context *context);
@@ -36,11 +39,13 @@ enum {
     MEDINA_THUMB_ERR_OPEN = -2,
     MEDINA_THUMB_ERR_TIMEOUT = -3,
     MEDINA_THUMB_ERR_NO_VIDEO = -4,
-    MEDINA_THUMB_ERR_RENDER = -5
+    MEDINA_THUMB_ERR_RENDER = -5,
+    MEDINA_THUMB_ERR_CANCELLED = -6
 };
 medina_thumbnailer *medina_thumb_create(const char *url);
-/* Opens and indexes the source ahead of the first request (blocking). */
-int medina_thumb_prepare(medina_thumbnailer *thumb, int max_w, int max_h, int timeout_ms);
+/* Thread-safe: wakes any blocked open/seek wait so the thumbnailer can abort
+ * promptly when playback resumes or the lesson changes. */
+void medina_thumb_cancel(medina_thumbnailer *thumb);
 /* Opens the source on first use (blocking up to timeout_ms), seeks to the
  * nearest keyframe, and renders into `out` (capacity max_w*max_h*4 bytes,
  * BGRx). The frame is aspect-fit within max_w x max_h; actual size is

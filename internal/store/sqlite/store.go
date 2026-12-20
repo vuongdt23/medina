@@ -458,6 +458,20 @@ func (s *Store) Items(ctx context.Context, libraryID string) ([]scanner.Item, er
 	return s.itemsWhere(ctx, libraryID, "", nil)
 }
 
+// ItemByID fetches a single item from the active snapshot using the primary
+// key (generation_id, item_id), avoiding full-library scans on every media
+// stream or range request.
+func (s *Store) ItemByID(ctx context.Context, libraryID, itemID string) (scanner.Item, bool, error) {
+	items, err := s.itemsWhere(ctx, libraryID, " AND item_id=?", []any{itemID})
+	if err != nil {
+		return scanner.Item{}, false, err
+	}
+	if len(items) == 0 {
+		return scanner.Item{}, false, nil
+	}
+	return items[0], true, nil
+}
+
 // CourseItems returns only the indexed course and its descendants using the
 // snapshot's parent index, avoiding a whole-library read for a course view.
 const courseItemsQuery = `WITH RECURSIVE course_items(item_id) AS (
