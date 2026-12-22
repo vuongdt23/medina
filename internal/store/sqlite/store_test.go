@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"os/exec"
@@ -229,5 +230,115 @@ func TestLessonProgressUpsertIsIdempotentAndProfileScoped(t *testing.T) {
 	// A different profile is isolated.
 	if _, ok, err := store.LessonProgressFor(ctx, "library_default", "p2", lessonID); err != nil || ok {
 		t.Fatalf("expected no record for p2, ok=%v err=%v", ok, err)
+	}
+}
+
+func TestOpenEnforcesPragmasOnEveryConnection(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(filepath.Join(t.TempDir(), "pragmas.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	// Temporarily allow two connections so we verify a brand-new pooled
+	// connection also receives DSN pragmas (simulating reconnect after drop).
+	store.DB.SetMaxOpenConns(2)
+	c1, err := store.DB.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c1.Close()
+	c2, err := store.DB.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c2.Close()
+
+	for i, conn := range []*sql.Conn{c1, c2} {
+		var fk, busy int
+		if err := conn.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&fk); err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&busy); err != nil {
+			t.Fatal(err)
+		}
+		if fk != 1 {
+			t.Fatalf("conn %d: expected foreign_keys=1, got %d", i+1, fk)
+		}
+		if busy != 5000 {
+			t.Fatalf("conn %d: expected busy_timeout=5000, got %d", i+1, busy)
+		}
+	}
+}
+
+func TestScanReclaimsOrphanedSnapshotsAndTruncatesWAL(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	course := filepath.Join(root, "Course")
+	if err := os.MkdirAll(course, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(course, "Lesson.mp4"), []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(t.TempDir(), "orphans.sqlite")
+	store, err := Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.EnsureLibrary(ctx, "library_default", "Test", root); err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.Scan(ctx, "library_default", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate orphaned rows left behind when foreign_keys was previously OFF.
+	raw, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	if _, err := raw.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
+		t.Fatal(err)
+	}
+	const orphanGen = "gen_orphan_missing"
+	if _, err := raw.ExecContext(ctx, `INSERT INTO entry_snapshots(generation_id,item_id,parent_item_id,entry_type,original_name,title,relative_path,sort_key,position,depth,size_bytes,modified_at,mime_type,extension,media_kind,lesson_id,subtitle_for,available,duration_seconds)
+		SELECT ?,item_id,parent_item_id,entry_type,original_name,title,relative_path,sort_key,position,depth,size_bytes,modified_at,mime_type,extension,media_kind,lesson_id,subtitle_for,available,duration_seconds FROM entry_snapshots WHERE generation_id=?`, orphanGen, first); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx, `INSERT INTO entry_search(item_id,generation_id,entry_type,title,original_name)
+		SELECT item_id,?,entry_type,title,original_name FROM entry_search WHERE generation_id=?`, orphanGen, first); err != nil {
+		t.Fatal(err)
+	}
+	_ = raw.Close()
+
+	second, err := store.Scan(ctx, "library_default", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var gens, snapOrphans, searchOrphans, activeSnaps int
+	if err := store.DB.QueryRowContext(ctx, "SELECT count(*) FROM scan_generations").Scan(&gens); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DB.QueryRowContext(ctx, "SELECT count(*) FROM entry_snapshots WHERE generation_id<>?", second).Scan(&snapOrphans); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DB.QueryRowContext(ctx, "SELECT count(*) FROM entry_search WHERE generation_id<>?", second).Scan(&searchOrphans); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DB.QueryRowContext(ctx, "SELECT count(*) FROM entry_snapshots WHERE generation_id=?", second).Scan(&activeSnaps); err != nil {
+		t.Fatal(err)
+	}
+	if gens != 1 || snapOrphans != 0 || searchOrphans != 0 || activeSnaps != 2 {
+		t.Fatalf("unexpected cleanup result: gens=%d snapOrphans=%d searchOrphans=%d activeSnaps=%d", gens, snapOrphans, searchOrphans, activeSnaps)
+	}
+
+	if fi, err := os.Stat(dbPath + "-wal"); err == nil && fi.Size() != 0 {
+		t.Fatalf("expected truncated WAL after scan, got %d bytes", fi.Size())
 	}
 }

@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"embed"
 	"fmt"
+	"net/url"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,17 +26,40 @@ type Store struct {
 	progress   map[string]scanner.Progress
 }
 
+func sqliteDSN(path string) string {
+	base, rawQuery, _ := strings.Cut(path, "?")
+	q, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		q = url.Values{}
+	}
+	hasPragma := func(name string) bool {
+		prefix := strings.ToLower(name)
+		for _, v := range q["_pragma"] {
+			p := strings.TrimSpace(strings.ToLower(v))
+			if strings.HasPrefix(p, prefix+"(") || strings.HasPrefix(p, prefix+"=") {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasPragma("busy_timeout") {
+		q.Add("_pragma", "busy_timeout(5000)")
+	}
+	if !hasPragma("foreign_keys") {
+		q.Add("_pragma", "foreign_keys(1)")
+	}
+	return base + "?" + q.Encode()
+}
+
 func Open(path string) (*Store, error) {
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", sqliteDSN(path))
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	for _, q := range []string{"PRAGMA foreign_keys=ON", "PRAGMA journal_mode=WAL", "PRAGMA busy_timeout=5000"} {
-		if _, err = db.Exec(q); err != nil {
-			db.Close()
-			return nil, err
-		}
+	if _, err = db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+		db.Close()
+		return nil, err
 	}
 	s := &Store{DB: db}
 	if err = s.migrate(context.Background()); err != nil {
@@ -335,7 +360,12 @@ func (s *Store) ScanWithOptions(ctx context.Context, libraryID, root string, opt
 	}
 	// Retain only the current completed generation after publication; otherwise
 	// each periodic reconciliation would duplicate the whole snapshot forever.
-	if _, err = tx.ExecContext(ctx, "DELETE FROM entry_search WHERE generation_id IN (SELECT id FROM scan_generations WHERE library_id=? AND id<>?)", libraryID, generation); err != nil {
+	// Explicitly delete stale and orphaned child rows instead of relying solely
+	// on ON DELETE CASCADE, so any pre-existing orphans are also reclaimed.
+	if _, err = tx.ExecContext(ctx, "DELETE FROM entry_search WHERE generation_id IN (SELECT id FROM scan_generations WHERE library_id=? AND id<>?) OR generation_id NOT IN (SELECT id FROM scan_generations)", libraryID, generation); err != nil {
+		return "", err
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM entry_snapshots WHERE generation_id IN (SELECT id FROM scan_generations WHERE library_id=? AND id<>?) OR generation_id NOT IN (SELECT id FROM scan_generations)", libraryID, generation); err != nil {
 		return "", err
 	}
 	if _, err = tx.ExecContext(ctx, "DELETE FROM scan_generations WHERE library_id=? AND id<>?", libraryID, generation); err != nil {
@@ -344,6 +374,9 @@ func (s *Store) ScanWithOptions(ctx context.Context, libraryID, root string, opt
 	if err = tx.Commit(); err != nil {
 		return "", err
 	}
+	// Best-effort WAL truncation keeps the log file from growing indefinitely
+	// across repeated scans once the new generation is committed.
+	_, _ = s.DB.ExecContext(context.Background(), "PRAGMA wal_checkpoint(TRUNCATE)")
 	return generation, nil
 }
 func (s *Store) writeScanBatch(ctx context.Context, libraryID, generation string, items []scanner.Item, canonical bool) error {
