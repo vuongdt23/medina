@@ -86,6 +86,42 @@ final class PlaybackSessionTests: XCTestCase {
         XCTAssertEqual(session.volume, 0)
     }
 
+    func testNaturalEOFCallbackSurvivesBackToBackMpvLoads() async throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let fixtureURL = root.appendingPathComponent("testdata/Go Fundamentals/01 - Getting Started/01 - Welcome.mp4")
+        let session = PlaybackSession()
+        session.setVolume(0)
+
+        let firstEnd = expectation(description: "mpv reports natural EOF for first load")
+        session.onNaturalEnd = { firstEnd.fulfill() }
+        session.load(url: fixtureURL, title: "First lesson", sourceExtension: "mp4")
+        for _ in 0..<200 {
+            if session.state == .playing && session.duration > 1 { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(session.state, .playing)
+        XCTAssertGreaterThan(session.duration, 1)
+        session.seek(to: session.duration - 0.25)
+        await fulfillment(of: [firstEnd], timeout: 6)
+        XCTAssertEqual(session.state, .ended)
+
+        let secondEnd = expectation(description: "mpv reports natural EOF after replacing the file")
+        session.onNaturalEnd = { secondEnd.fulfill() }
+        session.load(url: fixtureURL, title: "Second lesson", sourceExtension: "mp4")
+        for _ in 0..<200 {
+            if session.state == .playing && session.duration > 1 { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(session.state, .playing)
+        XCTAssertGreaterThan(session.duration, 1)
+        session.seek(to: session.duration - 0.25)
+        await fulfillment(of: [secondEnd], timeout: 6)
+        XCTAssertEqual(session.state, .ended)
+        await session.shutdown()
+    }
+
     func testSessionLoadSuppressesSeekPreviewsUntilPausedAndResumesSuppressingOnPlay() async throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent()

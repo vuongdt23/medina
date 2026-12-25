@@ -47,6 +47,7 @@ void medina_mpv_enable_timing_events(mpv_handle *handle) {
     if (!handle) return;
     mpv_request_event(handle, MPV_EVENT_FILE_LOADED, 1);
     mpv_request_event(handle, MPV_EVENT_PLAYBACK_RESTART, 1);
+    mpv_request_event(handle, MPV_EVENT_END_FILE, 1);
 }
 
 int medina_mpv_poll_timing_events(mpv_handle *handle) {
@@ -57,6 +58,12 @@ int medina_mpv_poll_timing_events(mpv_handle *handle) {
         if (!event || event->event_id == MPV_EVENT_NONE) break;
         if (event->event_id == MPV_EVENT_FILE_LOADED) flags |= MEDINA_MPV_EVENT_FILE_LOADED;
         if (event->event_id == MPV_EVENT_PLAYBACK_RESTART) flags |= MEDINA_MPV_EVENT_PLAYBACK_RESTART;
+        if (event->event_id == MPV_EVENT_END_FILE) {
+            const mpv_event_end_file *end = event->data;
+            if (end && end->reason == MPV_END_FILE_REASON_EOF) {
+                flags |= MEDINA_MPV_EVENT_END_FILE_EOF;
+            }
+        }
     }
     return flags;
 }

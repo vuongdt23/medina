@@ -17,7 +17,8 @@ void medina_mpv_enable_timing_events(mpv_handle *handle);
 int medina_mpv_poll_timing_events(mpv_handle *handle);
 enum {
     MEDINA_MPV_EVENT_FILE_LOADED = 1 << 0,
-    MEDINA_MPV_EVENT_PLAYBACK_RESTART = 1 << 1
+    MEDINA_MPV_EVENT_PLAYBACK_RESTART = 1 << 1,
+    MEDINA_MPV_EVENT_END_FILE_EOF = 1 << 2
 };
 
 int medina_mpv_load(mpv_handle *handle, const char *url);

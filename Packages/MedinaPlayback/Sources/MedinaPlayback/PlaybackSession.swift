@@ -107,7 +107,6 @@ public final class MpvPlaybackEngine {
     private var didApplyResume = false
     private var expectedURL: String?
     private var isIdleActive = true
-    private var isEOFReached = false
     private var lastPause: Bool?
     private var lastPosition = 0.0
     private var lastDuration: Double?
@@ -180,7 +179,7 @@ public final class MpvPlaybackEngine {
     public var state: AVPlaybackState {
         guard handle != nil else { return .failed(errorMessage ?? "libmpv is unavailable.") }
         if let errorMessage { return .failed(errorMessage) }
-        if didReportFileLoaded, isEOFReached {
+        if didReportEnd {
             return .ended
         }
         if isIdleActive { return title.isEmpty ? .idle : .loading }
@@ -215,7 +214,6 @@ public final class MpvPlaybackEngine {
         loadBeganAt = Date()
         bufferingBeganAt = nil
         isIdleActive = false
-        isEOFReached = false
         isBuffering = false
         lastPause = nil
         didReportFileLoaded = false
@@ -241,8 +239,8 @@ public final class MpvPlaybackEngine {
 
     public func play() {
         if state == .ended {
-            seek(to: 0)
-            isEOFReached = false
+            didReportEnd = false
+                seek(to: 0)
         }
         setProperty("pause", flag: 0)
         lastPause = false
@@ -359,9 +357,9 @@ public final class MpvPlaybackEngine {
             onDiagnostic?(false, "Playback started in \(milliseconds) ms after load request")
         }
         let idle = boolProperty("idle-active")
-        let reachedEOF = didReportFileLoaded && boolProperty("eof-reached")
+        let endFileWasEOF = timingEvents & Int32(MEDINA_MPV_EVENT_END_FILE_EOF) != 0
+        let reachedEOF = didReportFileLoaded && (endFileWasEOF || boolProperty("eof-reached"))
         isIdleActive = idle
-        isEOFReached = reachedEOF
         let idleOutcome = Self.idleOutcome(titleIsEmpty: title.isEmpty,
                                            loadElapsed: Date().timeIntervalSince(loadBeganAt),
                                            didLoadMedia: didReportFileLoaded,
