@@ -16,7 +16,6 @@ struct CelebrationOverlay: View {
     let celebration: Celebration
     let onDismiss: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var scheme
     @State private var appeared = false
 
     var body: some View {
@@ -45,42 +44,60 @@ struct CelebrationOverlay: View {
         }
     }
 
+    private var iconColor: Color {
+        celebration.kind == .course ? Theme.accentColor : Theme.doneColor
+    }
+
+    private var toastIcon: some View {
+        ZStack {
+            Circle().fill(Theme.doneColor.opacity(0.18))
+            Image(systemName: celebration.kind == .course ? "trophy.fill" : "checkmark.seal.fill")
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundColor(iconColor)
+                .symbolEffect(.bounce, value: appeared)
+        }
+        .frame(width: 40, height: 40)
+    }
+
+    private var toastTitle: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(celebration.title)
+                .font(Theme.display(16, .semibold))
+                .lineLimit(1)
+            Text(celebration.detail)
+                .font(Theme.body(12))
+                .foregroundColor(Theme.secondaryText)
+                .lineLimit(2)
+        }
+        .frame(maxWidth: 360, alignment: .leading)
+    }
+
+    private var dismissButton: some View {
+        Button(action: onDismiss) {
+            Image(systemName: "xmark")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundColor(Theme.secondaryText)
+                .frame(width: 22, height: 22)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Dismiss")
+    }
+
     private var toast: some View {
         HStack(spacing: 14) {
-            ZStack {
-                Circle().fill(Theme.doneColor(scheme).opacity(0.18))
-                Image(systemName: celebration.kind == .course ? "trophy.fill" : "checkmark.seal.fill")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(celebration.kind == .course ? Color(red: 0.86, green: 0.66, blue: 0.24) : Theme.doneColor(scheme))
-                    .symbolEffect(.bounce, value: appeared)
-            }
-            .frame(width: 40, height: 40)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(celebration.title)
-                    .font(Theme.display(16, .semibold))
-                    .lineLimit(1)
-                Text(celebration.detail)
-                    .font(Theme.body(12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            .frame(maxWidth: 360, alignment: .leading)
-            Button(action: onDismiss) {
-                Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 22, height: 22)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Dismiss")
+            toastIcon
+            toastTitle
+            dismissButton
         }
         .padding(.leading, 12)
         .padding(.trailing, 10)
         .padding(.vertical, 10)
         .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Theme.hairline(scheme)))
-        .shadow(color: .black.opacity(0.18), radius: 20, y: 8)
+        .overlay(Capsule().strokeBorder(Theme.hairline))
+        .shadow(color: Theme.mediaSurface.opacity(0.18), radius: 20, y: 8)
     }
+
 }
 
 /// Deterministic particle burst drawn with Canvas; runs once for ~2.4 s.

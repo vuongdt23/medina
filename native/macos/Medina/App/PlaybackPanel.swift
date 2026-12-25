@@ -35,7 +35,7 @@ struct PlaybackPanel: View {
             let compact = geometry.size.width < 760 || short
             VStack(spacing: 0) {
                 ZStack {
-                    Color.black
+                    Theme.mediaSurface
                     PlaybackVideoSurface(session: engine)
                         .accessibilityLabel("Video player: \(lessonTitle)")
                     if mpvControlsVisible {
@@ -44,13 +44,13 @@ struct PlaybackPanel: View {
                     }
                     if engine.state == .loading || (engine.state == .playing && engine.isBuffering) {
                         VStack(spacing: 10) {
-                            ProgressView().controlSize(.regular).tint(.white)
+                            ProgressView().controlSize(.regular).tint(Theme.mediaText)
                             Text(engine.state == .loading ? "Opening lesson…" : "Buffering…")
                                 .font(Theme.body(12, .medium))
-                                .foregroundStyle(.white.opacity(0.85))
+                                .foregroundStyle(Theme.mediaText.opacity(0.85))
                         }
                         .padding(18)
-                        .background(.black.opacity(0.48), in: RoundedRectangle(cornerRadius: 12))
+                        .background(Theme.mediaSurface.opacity(0.48), in: RoundedRectangle(cornerRadius: 12))
                         .allowsHitTesting(false)
                     }
                     if let feedbackTitle, let feedbackSymbol {
@@ -59,7 +59,7 @@ struct PlaybackPanel: View {
                             .zIndex(2)
                     }
                     if let pendingAdvance {
-                        Color.black.opacity(0.35).allowsHitTesting(false)
+                        Theme.mediaSurface.opacity(0.35).allowsHitTesting(false)
                         UpNextCountdown(pending: pendingAdvance, compact: compact,
                                         onPlayNow: onPlayPendingNow, onCancel: onCancelPending)
                             .padding(compact ? 14 : 28)
@@ -73,9 +73,9 @@ struct PlaybackPanel: View {
                             Text("Unable to play this lesson").font(.headline)
                             Text(message).font(.callout).multilineTextAlignment(.center)
                         }
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.mediaText)
                         .padding(24)
-                        .background(.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 12))
+                        .background(Theme.mediaSurface.opacity(0.85), in: RoundedRectangle(cornerRadius: 12))
                         .padding(20)
                     }
                 }
@@ -95,10 +95,10 @@ struct PlaybackPanel: View {
                             Text("UP NEXT")
                                 .font(.system(size: 10, weight: .bold))
                                 .tracking(1)
-                                .foregroundStyle(Theme.accentText(scheme))
+                                .foregroundStyle(Theme.accentText)
                             Text(upNextTitle)
                                 .font(Theme.body(12))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.secondaryText)
                                 .lineLimit(1)
                         }
                     }
@@ -106,9 +106,9 @@ struct PlaybackPanel: View {
                 .padding(.horizontal, compact ? 18 : 28)
                 .padding(.vertical, short ? 12 : 20)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.canvas(scheme))
+                .background(Theme.canvas)
                 .overlay(alignment: .top) {
-                    Rectangle().fill(Theme.hairline(scheme)).frame(height: 1)
+                    Rectangle().fill(Theme.hairline).frame(height: 1)
                 }
             }
             .background { keyboardShortcuts }
@@ -278,16 +278,16 @@ struct PlaybackPanel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
             LinearGradient(stops: [
-                .init(color: .black.opacity(0.72), location: 0),
-                .init(color: .black.opacity(0.18), location: 0.22),
+                .init(color: Theme.mediaSurface.opacity(0.72), location: 0),
+                .init(color: Theme.mediaSurface.opacity(0.18), location: 0.22),
                 .init(color: .clear, location: 0.48),
-                .init(color: .black.opacity(0.18), location: 0.72),
-                .init(color: .black.opacity(0.88), location: 1)
+                .init(color: Theme.mediaSurface.opacity(0.18), location: 0.72),
+                .init(color: Theme.mediaSurface.opacity(0.88), location: 1)
             ], startPoint: .top, endPoint: .bottom)
             .allowsHitTesting(false)
         }
         .buttonStyle(.plain)
-        .foregroundStyle(.white)
+        .foregroundStyle(Theme.mediaText)
         .font(Theme.body(13, .medium))
     }
 
@@ -297,33 +297,33 @@ struct PlaybackPanel: View {
                 Text(lessonContext.uppercased())
                     .font(.system(size: 10, weight: .bold))
                     .tracking(1.25)
-                    .foregroundStyle(.white.opacity(0.68))
+                    .foregroundStyle(Theme.mediaText.opacity(0.68))
                     .lineLimit(1)
                 Text(lessonTitle)
                     .font(Theme.body(compact ? 15 : 17, .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.mediaText)
                     .lineLimit(1)
                     .help(lessonTitle)
             }
-            .shadow(color: .black.opacity(0.3), radius: 8, y: 2)
+            .shadow(color: Theme.mediaSurface.opacity(0.3), radius: 8, y: 2)
             Spacer(minLength: 8)
             if !compact, let upNextTitle {
                 VStack(alignment: .trailing, spacing: 4) {
                     Text("UP NEXT")
                         .font(.system(size: 9, weight: .bold))
                         .tracking(1.1)
-                        .foregroundStyle(.white.opacity(0.62))
+                        .foregroundStyle(Theme.mediaText.opacity(0.62))
                     Text(upNextTitle)
                         .font(Theme.body(12, .medium))
-                        .foregroundStyle(.white.opacity(0.94))
+                        .foregroundStyle(Theme.mediaText.opacity(0.94))
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.14)))
+                .background(Theme.mediaSurface.opacity(0.24), in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.mediaText.opacity(0.14)))
                 .frame(maxWidth: 230, alignment: .trailing)
-                .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
+                .shadow(color: Theme.mediaSurface.opacity(0.25), radius: 8, y: 2)
             }
         }
     }
@@ -337,7 +337,7 @@ struct PlaybackPanel: View {
                 Text(timeText)
                     .font(.system(size: 12, weight: .medium, design: .monospaced))
                     .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.82))
+                    .foregroundStyle(Theme.mediaText.opacity(0.82))
                     .fixedSize()
                     .padding(.leading, compact ? 2 : 8)
             }
@@ -406,10 +406,10 @@ struct PlaybackPanel: View {
                                  max(0, geometry.size.width * hoverTime / max(engine.duration, 1) - compactWidth / 2))
                     Text(timeLabel(hoverTime))
                         .font(.system(.caption, design: .monospaced).weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.mediaText)
                         .frame(width: compactWidth, height: 26)
-                        .background(.black.opacity(0.9), in: Capsule())
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.2)))
+                        .background(Theme.mediaSurface.opacity(0.9), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Theme.mediaText.opacity(0.2)))
                         .offset(x: cx, y: -36)
                 } else {
                 VStack(spacing: 6) {
@@ -421,7 +421,7 @@ struct PlaybackPanel: View {
                     } else {
                         VStack(spacing: 8) {
                             if engine.seekPreview.lastError == nil {
-                                ProgressView().controlSize(.small).tint(.white)
+                                ProgressView().controlSize(.small).tint(Theme.mediaText)
                                 Text("Loading preview…")
                             } else {
                                 Image(systemName: "photo")
@@ -430,7 +430,7 @@ struct PlaybackPanel: View {
                             }
                         }
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.65))
+                        .foregroundStyle(Theme.mediaText.opacity(0.65))
                         .frame(width: max(1, width - 12), height: 112)
                     }
                     Text(timeLabel(hoverTime))
@@ -439,8 +439,8 @@ struct PlaybackPanel: View {
                 }
                 .padding(6)
                 .frame(width: width)
-                .background(.black.opacity(0.94), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.2)))
+                .background(Theme.mediaSurface.opacity(0.94), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.mediaText.opacity(0.2)))
                 .offset(x: x, y: -154)
                 }
             }
@@ -475,10 +475,10 @@ struct PlaybackPanel: View {
         } label: {
             Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                 .font(.system(size: 17, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.mediaText)
                 .frame(width: 46, height: 46)
                 .background(Theme.accent, in: Circle())
-                .overlay(Circle().strokeBorder(.white.opacity(0.28), lineWidth: 1))
+                .overlay(Circle().strokeBorder(Theme.mediaText.opacity(0.28), lineWidth: 1))
                 .shadow(color: Theme.accent.opacity(0.32), radius: 12, y: 3)
                 .contentShape(Circle())
         }
@@ -519,7 +519,7 @@ struct PlaybackPanel: View {
                 Text("SPEED")
                     .font(.system(size: 10, weight: .bold))
                     .tracking(1)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.secondaryText)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
                     ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0], id: \.self) { rate in
                         let selected = abs(engine.playbackSpeed - Float(rate)) < 0.01
@@ -564,23 +564,23 @@ struct PlaybackPanel: View {
                     muteButton
                     Slider(value: Binding(get: { Double(engine.volume) },
                                           set: { engine.setVolume(Float($0)) }), in: 0...1)
-                        .tint(Theme.accentColor(scheme))
+                        .tint(Theme.accentColor)
                         .accessibilityLabel("Volume")
                     Text("\(Int(engine.volume * 100))%")
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.secondaryText)
                         .frame(width: 34, alignment: .trailing)
                 }
             }
             Divider()
             Text("Space Play/Pause · ←/→ Seek 10s · ↑/↓ Volume · M Mute · F Full Screen")
                 .font(Theme.body(10.5))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(16)
         .frame(width: 276)
-        .foregroundStyle(.primary)
+        .foregroundStyle(Theme.primaryText)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
     }
 
@@ -616,7 +616,7 @@ struct PlaybackPanel: View {
 
     private func volumeSlider(width: CGFloat) -> some View {
         Slider(value: Binding(get: { Double(engine.volume) }, set: { engine.setVolume(Float($0)) }), in: 0...1)
-            .tint(Theme.accentColor(scheme))
+            .tint(Theme.accentColor)
             .frame(width: width)
             .accessibilityLabel("Volume")
             .help("Adjust volume (↑ / ↓)")
@@ -644,12 +644,12 @@ struct PlaybackPanel: View {
                 .font(Theme.body(14, .semibold))
                 .monospacedDigit()
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(Theme.mediaText)
         .padding(.horizontal, 18)
         .padding(.vertical, 13)
-        .background(.black.opacity(0.66), in: Capsule())
-        .overlay(Capsule().strokeBorder(.white.opacity(0.16)))
-        .shadow(color: .black.opacity(0.3), radius: 18, y: 6)
+        .background(Theme.mediaSurface.opacity(0.66), in: Capsule())
+        .overlay(Capsule().strokeBorder(Theme.mediaText.opacity(0.16)))
+        .shadow(color: Theme.mediaSurface.opacity(0.3), radius: 18, y: 6)
         .allowsHitTesting(false)
     }
 
@@ -683,13 +683,13 @@ struct PlaybackPanel: View {
         VStack(alignment: .leading, spacing: 7) {
             if !short {
                 HStack(spacing: 8) {
-                    Capsule().fill(engine.state == .ended ? Theme.doneColor(scheme) : Theme.accentColor(scheme))
+                    Capsule().fill(engine.state == .ended ? Theme.doneColor : Theme.accentColor)
                         .frame(width: 16, height: 3)
                     Text(engine.state == .ended ? "COMPLETED" : "NOW LEARNING")
                         .font(Theme.label(9)).tracking(1.2)
-                        .foregroundStyle(engine.state == .ended ? Theme.doneText(scheme) : Theme.accentText(scheme))
+                        .foregroundStyle(engine.state == .ended ? Theme.doneText : Theme.accentText)
                     Text("· \(lessonContext)")
-                        .font(Theme.body(12)).foregroundStyle(.secondary)
+                        .font(Theme.body(12)).foregroundStyle(Theme.secondaryText)
                 }
             }
             Text(lessonTitle)
@@ -706,10 +706,10 @@ struct PlaybackPanel: View {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 12, weight: .semibold))
                     .frame(width: 34, height: 34)
-                    .background(Theme.card(scheme), in: RoundedRectangle(cornerRadius: 9))
-                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.hairline(scheme)))
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 9))
+                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.hairline))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.borderless)
             .disabled(!hasPrevious)
             .opacity(hasPrevious ? 1 : 0.4)
             .help("Previous lesson (⌘←)")
@@ -723,12 +723,12 @@ struct PlaybackPanel: View {
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 34)
-                .foregroundStyle(hasNext ? Theme.accentText(scheme) : .secondary)
-                .background(Theme.accentColor(scheme).opacity(hasNext ? (scheme == .dark ? 0.16 : 0.09) : 0.03),
+                .foregroundStyle(hasNext ? Theme.accentText : Theme.secondaryText)
+                .background(Theme.accentColor.opacity(hasNext ? (scheme == .dark ? 0.16 : 0.09) : 0.03),
                             in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.accentColor(scheme).opacity(hasNext ? 0.2 : 0.06)))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.accentColor.opacity(hasNext ? 0.2 : 0.06)))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.borderless)
             .disabled(!hasNext)
             .help("Next lesson (⌘→)")
             .keyboardShortcut(.rightArrow, modifiers: .command)
@@ -738,8 +738,8 @@ struct PlaybackPanel: View {
                 .toggleStyle(.switch)
                 .controlSize(.mini)
                 .font(Theme.body(12))
-                .foregroundStyle(.secondary)
-                .tint(Theme.accentColor(scheme))
+                .foregroundStyle(Theme.secondaryText)
+                .tint(Theme.accentColor)
                 .fixedSize()
                 .help("Automatically start the next lesson when this one ends")
                 .accessibilityLabel("Automatically play next lesson")

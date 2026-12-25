@@ -11,9 +11,13 @@ enabled.
 
 The native app requires Xcode 26.4 / Swift 6.3 or newer. `pkg-config mpv` must
 resolve in the build environment. Swift language mode remains Swift 6.
-Supporting UI text uses the bundled Inter typeface under its SIL Open Font
-License; editorial headings retain the system serif and field labels use a
-monospaced face. The font binary and license are kept together in app resources.
+The interface uses macOS system typography, semantic AppKit surfaces, and named
+light/dark color assets. Settings → Appearance offers Forest, Amber, Plum, and Teal
+accent palettes; accent, selection, and primary/secondary text colors are shared
+across Library, course, and Settings; course and Continue Learning card titles use
+the selected high-contrast accent text. Light/dark mode follows macOS. The player
+and artwork overlays use a deliberate dark media palette for contrast. Bundled Inter
+resources remain in the app for licensing and asset continuity; interface text uses system fonts.
 
 The native macOS course workspace adapts to **window space in logical points**,
 not display resolution. The app supports windows down to 480 × 360 pt.
@@ -46,12 +50,20 @@ Sidebar width, resource-preview width, Focus mode, outline density, and auto-pla
 preference are saved locally. A temporarily clamped width never replaces the user's
 preferred width.
 Automatically hiding navigation in compact mode does not overwrite Focus mode.
-Focus mode hides navigation and uses dark appearance in non-compact windows.
+Focus mode hides course navigation while respecting the macOS appearance setting.
 
 ## Navigation and playback
 
-- **⌘F:** open course content and focus lesson search. Search matches lesson
-  titles and section ancestry, preserving playback order and section context.
+- The standard macOS title bar and toolbar stay available across destinations.
+  The Library toolbar contains global search and server status/options. The course
+  toolbar contains the course title, content visibility, Back to Library, Return to
+  playing lesson when needed, lesson search, and Settings.
+- The Library sidebar separates **Library** (course discovery) from
+  **Continue Learning** (unfinished recent lessons). Resume opens the owning
+  course at its saved position; unavailable progress is distinct from empty history.
+- **⌘F:** focus global search in the Library, or lesson search in a course. Course
+  search matches lesson titles and section ancestry, preserving playback order
+  and section context.
 - **⌃⌘S:** show/hide course content.
 - **⌘← / ⌘→:** previous/next lesson.
 - **Playback:** Space toggles play/pause; ←/→ seek 10 seconds; ↑/↓ adjust
@@ -74,9 +86,12 @@ Focus mode hides navigation and uses dark appearance in non-compact windows.
 - Opening a course goes directly to its learning workspace; playback follows the
   existing resume/auto-play behavior. With no active lesson, the media stage stays
   blank. There is no separate course overview or invented course copy.
-- The Library prioritizes the most recent unfinished lesson as a one-action resume
-  target, with other in-progress lessons in an expandable queue. Its catalog opens
-  as a structured course list; the grid remains an explicit layout choice.
+- Library browsing uses artwork cards in a centered grid capped at four columns,
+  with readable system-sized titles and saved filter/sort choices. Continue Learning
+  uses a compact recent-lesson list; selecting a row resumes at the saved position.
+- Course lesson/resource tabs use a native segmented picker; resource type filtering
+  uses a native menu. Standard actions use system bordered buttons while the libmpv
+  transport and full-row lesson/resource actions retain their specialized hit areas.
 - Resource previews open beside the course stage in a resizable split. The player
   remains visible and mounted; closing the preview restores the playing lesson.
   The divider is keyboard-adjustable and keeps a minimum width for both panes.
@@ -174,11 +189,14 @@ Manual acceptance checklist (requires the app and playable course media):
    controls are visible and fade only after playback resumes.
 10. Select a playback speed, pause/resume, and advance. Confirm the selection
     persists and the footer has no duplicate transport controls.
-11. Disable auto-next, finish a lesson, replay with the playback controls, and
-    manually advance. Confirm completion is recorded and the last lesson has a
-    disabled Next button.
-12. Check light/dark appearance, keyboard navigation, and VoiceOver. Hidden
-    course navigation must not retain interactive controls in the tab order.
+11. Disable auto-next, finish a lesson, then enable it at EOF and confirm the
+    five-second countdown appears. Disable it again to cancel the countdown.
+    Replay with the playback controls and manually advance; confirm completion is
+    recorded and the last lesson has a disabled Next button.
+12. Check light/dark appearance and each Settings → Appearance palette (Forest,
+    Amber, Plum, Teal). Accent, primary/secondary text, selection, and success colors must remain
+    legible without reverting to blue-on-black. Also check keyboard navigation and
+    VoiceOver; hidden course navigation must not retain controls in the tab order.
 
 13. While playing, hover and drag the timeline: it should show time feedback
     without launching thumbnail decoding or interrupting playback. Pause, then
@@ -192,21 +210,22 @@ Manual acceptance checklist (requires the app and playable course media):
     remote HTTP lesson, and check the loading/error states for unsupported media.
 15. Tab to the seek slider and use arrow keys or VoiceOver adjustments; playback
     must seek immediately without requiring a mouse release.
-16. Open the Library at wide, standard, and 480 × 360 pt sizes. Confirm the
-    hierarchy remains search, a Continue learning spotlight when available, then
-    the course index. Check the resume rail, list/grid switch, and connection controls.
+16. Open Library and Continue Learning at wide, standard, and 480 × 360 pt sizes.
+    Confirm the standard title bar, separate sidebar destinations, Library search
+    and server toolbar controls. Verify both card grids use the available detail width, keep cards readable at compact sizes, and add columns progressively on wide windows. Check loading, offline, progress-unavailable, empty, and refresh-error
+    states without presenting unavailable progress as empty history.
 17. Search globally for a course, lesson, section, and resource. Verify grouped
     results, breadcrumbs, direct navigation/playback, Return-to-open, Escape to
     clear, and the labeled course-title fallback when the endpoint is unavailable.
-18. Resume a Continue Watching entry and verify it opens the owning course and
-    seeks to the persisted position. Complete it and confirm the card disappears
-    without blocking the rest of the Library.
-19. Check course, search, and recent cards with available, missing, and failed
-    thumbnails. Generated covers/type icons must remain visible as fallbacks, and
+18. Resume a Continue Learning entry and verify it opens the owning course at the
+    persisted position. Complete it and confirm the card disappears without
+    blocking the rest of the Library.
+19. Check course-card and recent-list thumbnails with available, missing, and failed
+    artwork; hover must not trigger a custom scaling or play overlay. Generated covers/type icons must remain visible as fallbacks, and
     switching server origins must not briefly show images from the prior server.
-20. Verify every course card shows its own progress summary. Routine playback
-    updates must not reopen completed lessons; natural completion must remain
-    sticky after leaving and reopening the course.
+20. Verify every course card shows only its own available progress summary. Routine
+    playback updates must not reopen completed lessons; natural completion must
+    remain sticky after leaving and reopening the course.
 
 Physical display transitions and live libmpv rendering require manual validation;
 unit tests do not substitute for those checks.

@@ -27,15 +27,25 @@ public enum LibraryFilter: String, CaseIterable, Hashable, Sendable {
 
 public enum LibrarySort: String, CaseIterable, Hashable, Sendable {
     case libraryOrder
+    case recentlyWatched
     case title
+    case titleDescending
     case progress
+    case progressAscending
 
     public var title: String {
         switch self {
         case .libraryOrder: "Library Order"
-        case .title: "Title"
-        case .progress: "Progress"
+        case .recentlyWatched: "Recently Watched"
+        case .title: "Title (A–Z)"
+        case .titleDescending: "Title (Z–A)"
+        case .progress: "Progress (High–Low)"
+        case .progressAscending: "Progress (Low–High)"
         }
+    }
+
+    public var requiresProgressSummary: Bool {
+        self == .progress || self == .progressAscending
     }
 }
 
@@ -56,7 +66,8 @@ public enum LibraryCatalog {
         _ courses: [Course],
         filter: LibraryFilter,
         sort: LibrarySort,
-        recentCourseIDs: Set<String> = []
+        recentCourseIDs: Set<String> = [],
+        recentCourseOrder: [String] = []
     ) -> [Course] {
         let filtered = filter == .all ? courses : courses.filter {
             state(of: $0, recentCourseIDs: recentCourseIDs) == filter
@@ -64,29 +75,52 @@ public enum LibraryCatalog {
         switch sort {
         case .libraryOrder:
             return filtered
+        case .recentlyWatched:
+            var recentRank: [String: Int] = [:]
+            for (index, courseID) in recentCourseOrder.enumerated() where recentRank[courseID] == nil {
+                recentRank[courseID] = index
+            }
+            return filtered.enumerated().sorted { lhs, rhs in
+                let leftRank = recentRank[lhs.element.id]
+                let rightRank = recentRank[rhs.element.id]
+                if let leftRank, let rightRank, leftRank != rightRank { return leftRank < rightRank }
+                if leftRank != nil && rightRank == nil { return true }
+                if leftRank == nil && rightRank != nil { return false }
+                return lhs.offset < rhs.offset
+            }.map(\.element)
         case .title:
             return filtered.sorted(by: titlePrecedes)
-        case .progress:
+        case .titleDescending:
+            return filtered.sorted { lhs, rhs in
+                let comparison = titleComparison(lhs, rhs)
+                if comparison != .orderedSame { return comparison == .orderedDescending }
+                return lhs.id < rhs.id
+            }
+        case .progress, .progressAscending:
             return filtered.sorted { lhs, rhs in
                 let leftFraction = lhs.progress?.fraction ?? 0
                 let rightFraction = rhs.progress?.fraction ?? 0
-                if leftFraction != rightFraction { return leftFraction > rightFraction }
+                if leftFraction != rightFraction {
+                    return sort == .progress ? leftFraction > rightFraction : leftFraction < rightFraction
+                }
                 return titlePrecedes(lhs, rhs)
             }
         }
     }
 
     private static func titlePrecedes(_ lhs: Course, _ rhs: Course) -> Bool {
-        let leftTitle = CourseName.clean(lhs.title)
-        let rightTitle = CourseName.clean(rhs.title)
-        let comparison = leftTitle.compare(
-            rightTitle,
+        let comparison = titleComparison(lhs, rhs)
+        if comparison != .orderedSame { return comparison == .orderedAscending }
+        return lhs.id < rhs.id
+    }
+
+    private static func titleComparison(_ lhs: Course, _ rhs: Course) -> ComparisonResult {
+        CourseName.clean(lhs.title).compare(
+            CourseName.clean(rhs.title),
             options: [.numeric, .caseInsensitive],
             range: nil,
             locale: Locale(identifier: "en_US_POSIX")
         )
-        if comparison != .orderedSame { return comparison == .orderedAscending }
-        return lhs.id < rhs.id
     }
 
     /// Returns nil when the available progress data cannot support a truthful

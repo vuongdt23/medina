@@ -113,7 +113,6 @@ struct PDFPreview: NSViewRepresentable {
 struct MarkdownPreview: View {
     let text: String
     @State private var showSource = false
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(spacing: 0) {
@@ -128,8 +127,8 @@ struct MarkdownPreview: View {
                 Spacer()
             }
             .padding(.horizontal, 14).padding(.vertical, 8)
-            .background(Theme.card(scheme))
-            Divider().overlay(Theme.hairline(scheme))
+            .background(Theme.card)
+            Divider().overlay(Theme.hairline)
             if showSource {
                 CodeViewer(code: text, fileExtension: "md")
             } else {
@@ -140,7 +139,7 @@ struct MarkdownPreview: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(22)
                 }
-                .background(Theme.canvas(scheme))
+                .background(Theme.canvas)
             }
         }
     }

@@ -730,7 +730,7 @@ public struct LessonQueue: Sendable {
     /// Advances once for the active entry on natural EOF only. Repeated or late
     /// EOF events cannot skip a lesson; manual stop/failure never calls this.
     @discardableResult public mutating func naturalEOF(for lessonID: String, autoplay: Bool) -> TreeNode? {
-        guard current?.id == lessonID, advancedAtEOF.insert(lessonID).inserted, autoplay else { return nil }
+        guard autoplay, current?.id == lessonID, advancedAtEOF.insert(lessonID).inserted else { return nil }
         return moveNext()
     }
 }

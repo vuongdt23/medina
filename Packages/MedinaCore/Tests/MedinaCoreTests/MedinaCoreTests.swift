@@ -111,6 +111,15 @@ final class MedinaCoreTests: XCTestCase {
         XCTAssertEqual(queue.current?.id, "one")
     }
 
+    func testDisabledAutoplayAtEOFDoesNotConsumeTheNextAdvance() {
+        let one = TreeNode(id: "one", type: "lesson", title: "One")
+        let two = TreeNode(id: "two", type: "lesson", title: "Two")
+        var queue = LessonQueue(lessons: [one, two], startingAt: "one")
+        XCTAssertNil(queue.naturalEOF(for: "one", autoplay: false))
+        XCTAssertEqual(queue.current?.id, "one")
+        XCTAssertEqual(queue.naturalEOF(for: "one", autoplay: true)?.id, "two")
+    }
+
     func testAssetURLsUseTheConfiguredOriginAndEncodeIDs() {
         let profile = ServerProfile(origin: URL(string: "http://medina.local:17843")!)
         let client = MedinaAPIClient(profile: profile)

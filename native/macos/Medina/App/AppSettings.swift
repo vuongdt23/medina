@@ -117,10 +117,33 @@ enum AppLogLevel: String, CaseIterable, Identifiable, Comparable {
 
 struct AppSettingsView: View {
     @Bindable var settings: AppSettings
-    @Environment(\.colorScheme) private var scheme
+    @AppStorage(ColorThemePreset.storageKey) private var colorTheme = ColorThemePreset.forest.rawValue
+    private var selectedColorTheme: ColorThemePreset {
+        ColorThemePreset(rawValue: colorTheme) ?? .forest
+    }
 
     var body: some View {
         Form {
+            Section("Appearance") {
+                Picker("Color theme", selection: $colorTheme) {
+                    ForEach(ColorThemePreset.allCases) { preset in
+                        Text(preset.title).tag(preset.rawValue)
+                    }
+                }
+                .pickerStyle(.menu)
+                .help("Change Medina’s accent, selection, and text colors")
+                HStack {
+                    Text("Selected palette")
+                        .foregroundStyle(Theme.secondaryText)
+                    Spacer()
+                    Circle().fill(selectedColorTheme.accent).frame(width: 12, height: 12)
+                        .accessibilityHidden(true)
+                    Text(selectedColorTheme.title)
+                }
+                Text("Light and dark appearance follows macOS.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondaryText)
+            }
             Section("Playback") {
                 LabeledContent("Read-ahead buffer") {
                     Text(Self.formatMB(settings.prefetchBufferMB))
@@ -135,12 +158,12 @@ struct AppSettingsView: View {
                 ) {
                     Text("Read-ahead buffer")
                 } minimumValueLabel: {
-                    Text("16 MB").font(.caption2).foregroundStyle(.secondary)
+                    Text("16 MB").font(.caption2).foregroundStyle(Theme.secondaryText)
                 } maximumValueLabel: {
-                    Text("1 GB").font(.caption2).foregroundStyle(.secondary)
+                    Text("1 GB").font(.caption2).foregroundStyle(Theme.secondaryText)
                 }
                 Text("How much libmpv reads ahead of playback into memory. A larger buffer may reduce stalls on slow or high-latency links, at the cost of RAM. Applies when the next playback session starts. Default 1 GB.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(Theme.secondaryText)
             }
             Section("Logging") {
                 Toggle("Enable app logging", isOn: $settings.loggingEnabled)
@@ -153,7 +176,7 @@ struct AppSettingsView: View {
                 Toggle("Write logs to a persistent file", isOn: $settings.persistentLoggingEnabled)
                     .disabled(!settings.loggingEnabled)
                 Text(settings.logFileURL.path)
-                    .font(.caption.monospaced()).foregroundStyle(.secondary)
+                    .font(.caption.monospaced()).foregroundStyle(Theme.secondaryText)
                     .textSelection(.enabled)
                     .lineLimit(2)
                 HStack {
@@ -162,14 +185,15 @@ struct AppSettingsView: View {
                         .disabled(!settings.persistentLoggingEnabled)
                 }
                 Text("Debug and info messages are also sent to macOS unified logging. Persistent logs are optional and may contain server addresses and course titles.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(Theme.secondaryText)
             }
         }
         .formStyle(.grouped)
         .font(Theme.body(13))
         .scrollContentBackground(.hidden)
-        .background(Theme.canvas(scheme))
-        .tint(Theme.accentColor(scheme))
+        .background(Theme.canvas)
+        .tint(Theme.accentColor)
+        .foregroundStyle(Theme.primaryText)
         .padding(20)
         .frame(width: 500, height: 560)
     }

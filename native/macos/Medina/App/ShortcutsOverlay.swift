@@ -43,7 +43,7 @@ struct ShortcutsOverlay: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(scheme == .dark ? 0.45 : 0.22)
+            Theme.mediaSurface.opacity(scheme == .dark ? 0.45 : 0.22)
                 .ignoresSafeArea()
                 .onTapGesture(perform: onDismiss)
                 .accessibilityHidden(true)
@@ -55,11 +55,12 @@ struct ShortcutsOverlay: View {
                             .accessibilityAddTraits(.isHeader)
                         Text("Learn without reaching for the mouse.")
                             .font(Theme.body(12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.secondaryText)
                     }
                     Spacer()
                     Button("Done", action: onDismiss)
-                        .buttonStyle(AccentButtonStyle())
+                        .buttonStyle(.borderedProminent)
+                    .tint(Theme.accentColor)
                         .keyboardShortcut(.cancelAction)
                 }
                 HStack(alignment: .top, spacing: 28) {
@@ -68,13 +69,13 @@ struct ShortcutsOverlay: View {
                             Label(group.title.uppercased(), systemImage: group.symbol)
                                 .font(Theme.label(10))
                                 .tracking(1.2)
-                                .foregroundStyle(Theme.accentText(scheme))
+                                .foregroundStyle(Theme.accentText)
                                 .padding(.bottom, 2)
                             ForEach(group.items) { item in
                                 HStack(spacing: 10) {
                                     Text(item.action)
                                         .font(Theme.body(12.5))
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(Theme.primaryText)
                                         .lineLimit(1)
                                     Spacer(minLength: 8)
                                     HStack(spacing: 3) {
@@ -92,8 +93,8 @@ struct ShortcutsOverlay: View {
             .padding(28)
             .fixedSize()
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.hairline(scheme)))
-            .shadow(color: .black.opacity(0.25), radius: 40, y: 18)
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.hairline))
+            .shadow(color: Theme.mediaSurface.opacity(0.25), radius: 40, y: 18)
             .scaleEffect(appeared ? 1 : 0.96)
             .opacity(appeared ? 1 : 0)
             .padding(24)
@@ -110,14 +111,14 @@ private struct KeyCap: View {
     var body: some View {
         Text(label)
             .font(Theme.body(11, .semibold))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.secondaryText)
             .padding(.horizontal, label.count > 1 ? 7 : 0)
             .frame(minWidth: 22, minHeight: 22)
-            .background(Theme.card(scheme), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Theme.hairline(scheme)))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Theme.hairline))
             .overlay(alignment: .bottom) {
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(Theme.hairline(scheme)).frame(height: 1.5).padding(.horizontal, 2)
+                    .fill(Theme.hairline).frame(height: 1.5).padding(.horizontal, 2)
             }
     }
 }

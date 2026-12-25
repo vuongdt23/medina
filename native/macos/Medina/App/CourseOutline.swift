@@ -38,7 +38,6 @@ struct CourseOutline: View {
     var focusSearchRequest = 0
     var onDismiss: (() -> Void)? = nil
     @FocusState private var searchFocused: Bool
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("compactLessonRows") private var compactRows = false
     @State private var search = ""
@@ -46,7 +45,6 @@ struct CourseOutline: View {
     @State private var jumpRequest = 0
     @State private var tab: OutlineTab = .lessons
     @State private var resourceScope: String?
-    @Namespace private var tabNamespace
 
     @State private var expandedSections: Set<String> = []
     @State private var expandedResources: Set<String> = []
@@ -151,7 +149,7 @@ struct CourseOutline: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .font(Theme.body(13))
-        .background(Theme.canvas(scheme))
+        .background(Theme.canvas)
         .transaction { if reduceMotion { $0.disablesAnimations = true } }
         .onAppear { seedExpansionIfNeeded() }
         .task(id: "\(tree.id):\(model.outlineRevision)") {
@@ -209,8 +207,6 @@ struct CourseOutline: View {
                         .frame(width: 32, height: 32)
                         .contentShape(Rectangle())
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
                 .help("Outline density")
                 .accessibilityLabel("Outline density")
                 if let onDismiss {
@@ -223,12 +219,12 @@ struct CourseOutline: View {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12))
-                    .foregroundStyle(Theme.accentText(scheme))
+                    .foregroundStyle(Theme.accentText)
                 TextField(tab == .lessons ? "Search lessons or sections" : "Search files and folders",
                           text: tab == .lessons ? $search : $resourceSearch)
                     .focused($searchFocused)
-                    .textFieldStyle(.plain)
-                    .font(Theme.body(13))
+                    .textFieldStyle(.roundedBorder)
+                    .font(.body)
                     .accessibilityLabel(tab == .lessons ? "Search lessons or sections" : "Search resources")
                 if !(tab == .lessons ? search : resourceSearch).isEmpty {
                     Button { if tab == .lessons { search = "" } else { resourceSearch = "" } } label: {
@@ -237,63 +233,29 @@ struct CourseOutline: View {
                             .frame(width: 28, height: 28)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Theme.secondaryText)
                     .accessibilityLabel("Clear lesson search")
                 }
             }
-            .padding(.leading, 11)
-            .padding(.trailing, 5)
+            .padding(.horizontal, 10)
             .frame(minHeight: 38)
-            .background(Theme.canvas(scheme), in: RoundedRectangle(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.hairline(scheme)))
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 11)
-        .background(Theme.card(scheme))
-        .overlay(alignment: .bottom) { Theme.hairline(scheme).frame(height: 1) }
+        .background(Theme.card)
+        .overlay(alignment: .bottom) { Theme.hairline.frame(height: 1) }
     }
 
-    /// Segmented Lessons / Resources switch with a sliding highlight.
+    /// Native segmented switch for lesson and resource content.
     private var tabPicker: some View {
-        HStack(spacing: 2) {
-            tabButton(.lessons, title: "Lessons", count: nil)
-            tabButton(.resources, title: "Resources", count: resourceFileTotal)
+        Picker("Sidebar content", selection: $tab) {
+            Text("Lessons").tag(OutlineTab.lessons)
+            Text("Resources (\(resourceFileTotal))").tag(OutlineTab.resources)
         }
-        .padding(2)
-        .background(Theme.hairline(scheme).opacity(0.7), in: Capsule())
-        .accessibilityElement(children: .contain)
+        .pickerStyle(.segmented)
+        .labelsHidden()
         .accessibilityLabel("Sidebar content")
-    }
-
-    private func tabButton(_ value: OutlineTab, title: String, count: Int?) -> some View {
-        let selected = tab == value
-        return Button {
-            withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85)) { tab = value }
-        } label: {
-            HStack(spacing: 5) {
-                Text(title).font(Theme.body(12, selected ? .semibold : .medium))
-                if let count, count > 0 {
-                    Text("\(count)")
-                        .font(Theme.label(9))
-                        .monospacedDigit()
-                        .foregroundStyle(selected ? Theme.accentText(scheme) : .secondary)
-                }
-            }
-            .foregroundStyle(selected ? .primary : .secondary)
-            .padding(.horizontal, 11)
-            .frame(height: 26)
-            .background {
-                if selected {
-                    Capsule().fill(Theme.card(scheme))
-                        .shadow(color: .black.opacity(0.1), radius: 2, y: 1)
-                        .matchedGeometryEffect(id: "tab", in: tabNamespace)
-                }
-            }
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func showResources(_ sectionID: String) {
@@ -306,12 +268,12 @@ struct CourseOutline: View {
         let results = LessonSearch.results(in: tree, query: search)
         if results.isEmpty {
             Text("No matching lessons")
-                .font(Theme.body(13)).foregroundStyle(.secondary)
+                .font(Theme.body(13)).foregroundStyle(Theme.secondaryText)
                 .frame(maxWidth: .infinity).padding(.vertical, 24)
         } else {
             Text("\(results.count) matching lesson\(results.count == 1 ? "" : "s")")
                 .font(Theme.body(11, .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.secondaryText)
                 .padding(.horizontal, 4)
                 .accessibilityLabel("\(results.count) matching lessons")
         }
@@ -319,7 +281,7 @@ struct CourseOutline: View {
             VStack(alignment: .leading, spacing: 2) {
                 if !result.sectionPath.isEmpty {
                     Text(result.sectionPath)
-                        .font(Theme.body(12)).foregroundStyle(.secondary)
+                        .font(Theme.body(12)).foregroundStyle(Theme.secondaryText)
                         .lineLimit(2).padding(.horizontal, 9)
                 }
                 LessonRow(lesson: result.lesson,
@@ -350,11 +312,11 @@ struct CourseOutline: View {
                         .font(Theme.label(10))
                         .monospacedDigit()
                 }
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.secondaryText)
                 ProgressBar(fraction: model.courseProgress.fraction)
             }
             .padding(14)
-            .background(Theme.card(scheme))
+            .background(Theme.card)
         }
     }
 
@@ -462,7 +424,6 @@ struct SectionBlock: View {
     @Bindable var model: LibraryModel
     @Binding var expandedSections: Set<String>
     var onShowResources: (String) -> Void = { _ in }
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var isHovering = false
@@ -509,7 +470,7 @@ struct SectionBlock: View {
                 .padding(.bottom, group.isSynthetic ? 0 : 8)
                 .overlay(alignment: .leading) {
                     if depth > 0 {
-                        Rectangle().fill(Theme.hairline(scheme))
+                        Rectangle().fill(Theme.hairline)
                             .frame(width: 1).padding(.leading, 3)
                     }
                 }
@@ -517,7 +478,7 @@ struct SectionBlock: View {
         }
         .overlay(alignment: .bottom) {
             if !group.isSynthetic && depth == 0 {
-                Theme.hairline(scheme).frame(height: 1).padding(.horizontal, 10)
+                Theme.hairline.frame(height: 1).padding(.horizontal, 10)
             }
         }
         .id(group.id)
@@ -547,7 +508,7 @@ struct SectionBlock: View {
                     HStack(spacing: 8) {
                         Text(sectionLabel)
                             .font(.system(size: 10, weight: .bold)).tracking(1.15)
-                            .foregroundStyle(containsCurrentLesson ? Theme.accentText(scheme) : .secondary)
+                            .foregroundStyle(containsCurrentLesson ? Theme.accentText : Theme.secondaryText)
                         Spacer(minLength: 0)
                         HStack(spacing: 4) {
                             if group.isComplete {
@@ -556,11 +517,11 @@ struct SectionBlock: View {
                             Text("\(group.completed)/\(group.total)").monospacedDigit()
                         }
                         .font(Theme.label(9))
-                        .foregroundStyle(group.isComplete ? Theme.doneText(scheme) : .secondary)
+                        .foregroundStyle(group.isComplete ? Theme.doneText : Theme.secondaryText)
                     }
                     Text(group.section.title)
                         .font(Theme.display(depth > 0 ? 14 : 17, .semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Theme.primaryText)
                         .lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -568,7 +529,7 @@ struct SectionBlock: View {
             }
             .padding(.vertical, depth > 0 ? 9 : 12)
             .padding(.horizontal, depth > 0 ? 10 : 12)
-            .background(isHovering ? Theme.cardSelected(scheme).opacity(0.55) : .clear,
+            .background(isHovering ? Theme.cardSelected.opacity(0.55) : .clear,
                         in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
         }
@@ -600,7 +561,6 @@ struct LessonRow: View {
     let durationSeconds: Double?
     var onSelect: () -> Void = {}
     var onMarkCompleted: (() async throws -> Void)? = nil
-    @Environment(\.colorScheme) private var scheme
     @AppStorage("compactLessonRows") private var compactRows = false
     @State private var isMarkingCompleted = false
     @State private var completionError: String?
@@ -615,13 +575,13 @@ struct LessonRow: View {
                     statusGlyph.frame(width: 18)
                     Text(lesson.title)
                         .font(Theme.body(14, isPlaying ? .semibold : .regular))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Theme.primaryText)
                         .lineLimit(compactRows ? 1 : 2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let label = durationSeconds.flatMap({ Duration.lessonLabel(seconds: $0) }) {
                         Text(label)
                             .font(.system(size: 12)).monospacedDigit()
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.secondaryText)
                     }
                 }
                 .padding(.vertical, compactRows ? 6 : 10)
@@ -655,26 +615,26 @@ struct LessonRow: View {
                         } else {
                             Image(systemName: "checkmark.circle")
                                 .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(Theme.doneColor(scheme))
+                                .foregroundStyle(Theme.doneColor)
                         }
                     }
                     .frame(width: 30, height: 30)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
                 .disabled(isMarkingCompleted)
                 .accessibilityLabel("Mark \(lesson.title) completed")
                 .help("Mark lesson completed")
             }
         }
         .frame(minHeight: compactRows ? 32 : 44)
-        .background(isSelected ? Theme.cardSelected(scheme)
-                    : (isHovering ? Theme.cardSelected(scheme).opacity(0.45) : .clear),
+        .background(isSelected ? Theme.cardSelected
+                    : (isHovering ? Theme.cardSelected.opacity(0.45) : .clear),
                     in: RoundedRectangle(cornerRadius: 8))
         .onHover { isHovering = $0 }
         .overlay(alignment: .leading) {
             if isPlaying {
-                Capsule().fill(Theme.accentColor(scheme)).frame(width: 3).padding(.vertical, 7)
+                Capsule().fill(Theme.accentColor).frame(width: 3).padding(.vertical, 7)
             }
         }
         .contentShape(Rectangle())
@@ -691,15 +651,15 @@ struct LessonRow: View {
     @ViewBuilder private var statusGlyph: some View {
         if isPlaying {
             Image(systemName: "play.fill")
-                .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.accentText(scheme))
+                .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.accentText)
         } else if progress?.isEffectivelyComplete == true {
             Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 14)).foregroundStyle(Theme.doneColor(scheme))
+                .font(.system(size: 14)).foregroundStyle(Theme.doneColor)
         } else if let f = progress?.fraction, f > 0.01 {
             ProgressRing(fraction: f, size: 15, lineWidth: 2, showsLabel: false)
         } else {
             Image(systemName: lesson.mediaKind == "audio" ? "music.note" : "play.rectangle")
-                .font(.system(size: 14)).foregroundStyle(.secondary)
+                .font(.system(size: 14)).foregroundStyle(Theme.secondaryText)
         }
     }
 }
@@ -712,7 +672,6 @@ struct ResourceLinkRow: View {
     let title: String
     let count: Int
     let onOpen: () -> Void
-    @Environment(\.colorScheme) private var scheme
     @State private var hovering = false
 
     var body: some View {
@@ -720,27 +679,27 @@ struct ResourceLinkRow: View {
             HStack(spacing: 8) {
                 Image(systemName: "paperclip")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Theme.accentText(scheme))
+                    .foregroundStyle(Theme.accentText)
                     .frame(width: 16)
                 Text(title)
                     .font(Theme.body(12, .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.secondaryText)
                 Text("\(count)")
                     .font(Theme.label(9))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.secondaryText)
                     .padding(.horizontal, 6)
                     .frame(height: 17)
-                    .background(Theme.hairline(scheme), in: Capsule())
+                    .background(Theme.hairline, in: Capsule())
                 Spacer(minLength: 4)
                 Image(systemName: "arrow.right")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(hovering ? Theme.accentText(scheme) : Color.secondary.opacity(0.6))
+                    .foregroundStyle(hovering ? Theme.accentText : Theme.secondaryText.opacity(0.6))
                     .offset(x: hovering ? 2 : 0)
             }
             .padding(.vertical, 6)
             .padding(.horizontal, 9)
-            .background(hovering ? Theme.cardSelected(scheme).opacity(0.5) : .clear,
+            .background(hovering ? Theme.cardSelected.opacity(0.5) : .clear,
                         in: RoundedRectangle(cornerRadius: 7))
             .contentShape(Rectangle())
             .animation(.easeOut(duration: 0.12), value: hovering)

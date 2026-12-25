@@ -18,7 +18,6 @@ struct MedinaApp: App {
             LibraryWindow()
                 .frame(minWidth: 480, minHeight: 360)
         }
-        .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .newItem) { }
             CommandGroup(before: .help) {
@@ -98,12 +97,23 @@ final class LibraryModel {
     private var pendingAdvanceLesson: TreeNode?
     private var pendingAdvanceTask: Task<Void, Never>?
     var autoplayNext = UserDefaults.standard.object(forKey: "autoplayNext") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(autoplayNext, forKey: "autoplayNext") }
+        didSet {
+            UserDefaults.standard.set(autoplayNext, forKey: "autoplayNext")
+            guard oldValue != autoplayNext else { return }
+            if autoplayNext {
+                if playbackEngine?.state == .ended {
+                    advanceAfterNaturalEnd(markComplete: false)
+                }
+            } else {
+                cancelPendingAdvance()
+            }
+        }
     }
     /// Which top-level screen is showing. The library grid is the anchor;
     /// opening a card pushes into a focused course workspace.
     enum Screen: Equatable { case library; case course(String) }
     var route: Screen = .library
+    var libraryDestination: LibraryDestination? = .library
     private var lastReportedAt: Date = .distantPast
     private var lastReportedLessonID: String?
     private var profileID: UUID = {
@@ -295,11 +305,12 @@ final class LibraryModel {
         if let retiring { Task { await retiring.shutdown() } }
     }
 
-    private func advanceAfterNaturalEnd() {
+    private func advanceAfterNaturalEnd(markComplete: Bool = true) {
         AppSettings.shared.logInfo("Natural end for lesson '\(lessonQueue?.current?.title ?? "unknown")'", category: "playback")
         // A lesson that played to its end is complete regardless of the
-        // position the player last reported.
-        markCurrentLessonComplete()
+        // position the player last reported. Re-enabling auto-next after EOF
+        // retries only the advance; it does not report completion twice.
+        if markComplete { markCurrentLessonComplete() }
         guard var queue = lessonQueue, let current = queue.current,
               let next = queue.naturalEOF(for: current.id, autoplay: autoplayNext) else { return }
         // Give the learner a beat to breathe (or cancel) before moving on.
@@ -690,22 +701,19 @@ final class LibraryModel {
 
 struct LibraryWindow: View {
     @State private var model = LibraryModel()
+    @AppStorage(ColorThemePreset.storageKey) private var colorTheme = ColorThemePreset.forest.rawValue
     @State private var showsShortcuts = false
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
-            Theme.canvas(scheme).ignoresSafeArea()
-            LibraryHome(model: model)
-                .opacity(model.route == .library ? 1 : 0)
-                .allowsHitTesting(model.route == .library)
-                .accessibilityHidden(model.route != .library)
-                .zIndex(model.route == .library ? 1 : 0)
-            if case .course = model.route {
+            Theme.canvas.ignoresSafeArea()
+            if model.route == .library {
+                LibraryHome(model: model)
+                    .transition(.opacity)
+            } else {
                 CourseFocus(model: model)
                     .transition(.opacity)
-                    .zIndex(2)
             }
         }
         .overlay {
@@ -717,11 +725,18 @@ struct LibraryWindow: View {
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: model.route)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: showsShortcuts)
+        .tint(ColorThemePreset(rawValue: colorTheme)?.accent ?? Theme.accentColor)
+        .foregroundStyle(Theme.primaryText)
         .onReceive(NotificationCenter.default.publisher(for: .medinaToggleShortcuts)) { _ in
             showsShortcuts.toggle()
         }
         .task {
-            await model.connect()
+            if ProcessInfo.processInfo.arguments.contains("--ui-testing-offline") {
+                model.connectionMessage = "Offline"
+                model.connectionFailed = true
+            } else {
+                await model.connect()
+            }
         }
         .task {
             while !Task.isCancelled {
@@ -750,7 +765,7 @@ struct ConnectionSetupView: View {
                     .font(.system(size: 34)).foregroundStyle(.tint)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Connect to Medina").font(.title2).bold()
-                    Text("Enter the address of your self-hosted server.").foregroundStyle(.secondary)
+                    Text("Enter the address of your self-hosted server.").foregroundStyle(Theme.secondaryText)
                 }
                 Spacer()
             }
@@ -762,23 +777,23 @@ struct ConnectionSetupView: View {
                     .font(.system(.body, design: .monospaced))
                     .onSubmit { Task { await model.connect() } }
                 Text("Use the server’s origin only (for example, http://192.168.1.20:17843). Medina connects directly; it does not install or start the server.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(Theme.secondaryText)
             }
 
             if model.isWorking {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
-                    Text("Testing connection…").foregroundStyle(.secondary)
+                    Text("Testing connection…").foregroundStyle(Theme.secondaryText)
                 }
             } else if let error = model.errorMessage {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(Theme.error).fixedSize(horizontal: false, vertical: true)
             } else if model.connectionMessage.hasPrefix("Connected"), let info = model.info {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label(model.connectionMessage, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                    Text("Medina \(info.version ?? "") · API \(info.apiVersion ?? "?")").font(.caption).foregroundStyle(.secondary)
+                    Label(model.connectionMessage, systemImage: "checkmark.circle.fill").foregroundStyle(Theme.success)
+                    Text("Medina \(info.version ?? "") · API \(info.apiVersion ?? "?")").font(.caption).foregroundStyle(Theme.secondaryText)
                     if let capabilities = info.capabilities {
-                        Text(capabilitySummary(capabilities)).font(.caption).foregroundStyle(.secondary)
+                        Text(capabilitySummary(capabilities)).font(.caption).foregroundStyle(Theme.secondaryText)
                     }
                 }
             }

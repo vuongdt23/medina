@@ -14,7 +14,7 @@ struct UpNextCountdown: View {
                 let remaining = max(0, pending.deadline.timeIntervalSince(context.date))
                 let fraction = pending.seconds > 0 ? remaining / pending.seconds : 0
                 ZStack {
-                    Circle().stroke(.white.opacity(0.18), lineWidth: 3)
+                    Circle().stroke(Theme.mediaText.opacity(0.18), lineWidth: 3)
                     Circle()
                         .trim(from: 0, to: fraction)
                         .stroke(Theme.accentSoft, style: StrokeStyle(lineWidth: 3, lineCap: .round))
@@ -22,7 +22,7 @@ struct UpNextCountdown: View {
                     Text("\(Int(remaining.rounded(.up)))")
                         .font(Theme.body(17, .semibold))
                         .monospacedDigit()
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.mediaText)
                         .contentTransition(.numericText(countsDown: true))
                 }
                 .frame(width: 46, height: 46)
@@ -35,26 +35,28 @@ struct UpNextCountdown: View {
                     .foregroundStyle(Theme.accentSoft)
                 Text(pending.title)
                     .font(Theme.display(compact ? 15 : 18, .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.mediaText)
                     .lineLimit(2)
             }
             .frame(maxWidth: compact ? 200 : 300, alignment: .leading)
             VStack(spacing: 8) {
                 Button(action: onPlayNow) { Label("Play now", systemImage: "play.fill") }
-                    .buttonStyle(AccentButtonStyle())
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.accentColor)
                     .keyboardShortcut(.defaultAction)
                 Button("Cancel", action: onCancel)
-                    .buttonStyle(.plain)
+                    .buttonStyle(.borderless)
                     .font(Theme.body(12, .medium))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(Theme.mediaSecondary)
                     .keyboardShortcut(.cancelAction)
             }
         }
         .padding(18)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.14)))
-        .shadow(color: .black.opacity(0.45), radius: 24, y: 10)
+        .background(Theme.mediaSurface.opacity(0.35), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.mediaText.opacity(0.14)))
+        .shadow(color: Theme.mediaSurface.opacity(0.45), radius: 24, y: 10)
+        // The countdown sits over the player; keep its local controls legible on media.
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .contain)
     }

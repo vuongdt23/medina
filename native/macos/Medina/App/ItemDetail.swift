@@ -46,7 +46,7 @@ struct ItemDetail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            Theme.hairline(scheme).frame(height: 1)
+            Theme.hairline.frame(height: 1)
             content
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -66,12 +66,12 @@ struct ItemDetail: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Chip(typeLabel, systemImage: typeIcon,
-                     tint: item.type == "lesson" ? Theme.accentText(scheme) : .secondary)
+                     tint: item.type == "lesson" ? Theme.accentText : Theme.secondaryText)
                 if let lang = CodeViewer.language(for: item.fileExtension) {
-                    Chip(lang.uppercased(), tint: Theme.accentText(scheme))
+                    Chip(lang.uppercased(), tint: Theme.accentText)
                 }
                 if progress?.isEffectivelyComplete == true {
-                    Chip("Completed", systemImage: "checkmark", tint: Theme.doneText(scheme))
+                    Chip("Completed", systemImage: "checkmark", tint: Theme.doneText)
                 }
                 Spacer()
                 if let onClose {
@@ -94,7 +94,7 @@ struct ItemDetail: View {
                 if let name = item.originalName, name != item.title {
                     Label(name, systemImage: "doc.text")
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.secondaryText)
                         .lineLimit(1)
                 }
                 if let size = item.sizeBytes {
@@ -106,7 +106,7 @@ struct ItemDetail: View {
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 19)
-        .background(Theme.card(scheme))
+        .background(Theme.card)
     }
 
     @ViewBuilder private var actions: some View {
@@ -116,7 +116,7 @@ struct ItemDetail: View {
                 Button { onPlay(item) } label: {
                     Label(resumeLabel, systemImage: "play.fill")
                 }
-                .buttonStyle(.borderedProminent).tint(Theme.accentColor(scheme))
+                .buttonStyle(.borderedProminent).tint(Theme.accentColor)
             case "asset_directory":
                 Button { Task { await downloadAsset() } } label: {
                     actionLabel(isDownloading ? "Downloading…" : "Download folder as ZIP",
@@ -159,15 +159,15 @@ struct ItemDetail: View {
             centered {
                 VStack(spacing: 8) {
                     Image(systemName: item.mediaKind == "audio" ? "music.note" : "play.rectangle")
-                        .font(.system(size: 40)).foregroundStyle(Theme.accentText(scheme))
-                    Text(resumeLabel).font(Theme.body(13)).foregroundStyle(.secondary)
+                        .font(.system(size: 40)).foregroundStyle(Theme.accentText)
+                    Text(resumeLabel).font(Theme.body(13)).foregroundStyle(Theme.secondaryText)
                 }
             }
         } else if let errorMessage {
             centered {
                 VStack(spacing: 12) {
                     Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.secondary).font(.callout)
+                        .foregroundStyle(Theme.secondaryText).font(.callout)
                         .multilineTextAlignment(.center)
                     if canRetryPreview {
                         Button("Retry preview") { Task { await loadPreviewData() } }
@@ -243,14 +243,15 @@ struct ItemDetail: View {
                         .font(Theme.display(17, .semibold))
                     Text("This file can’t be shown inline. Download it to open it in the app it belongs to.")
                         .font(Theme.body(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.secondaryText)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: 280)
                 }
                 Button { Task { await downloadAsset() } } label: {
                     Label(isDownloading ? "Downloading…" : "Download", systemImage: "arrow.down.to.line")
                 }
-                .buttonStyle(AccentButtonStyle())
+                .buttonStyle(.borderedProminent)
+                    .tint(Theme.accentColor)
                 .disabled(isWorking || client == nil)
             }
         }
@@ -262,7 +263,7 @@ struct ItemDetail: View {
             VStack(spacing: 14) {
                 Image(systemName: "link")
                     .font(.system(size: 26, weight: .semibold))
-                    .foregroundStyle(Theme.accentText(scheme))
+                    .foregroundStyle(Theme.accentText)
                     .frame(width: 72, height: 72)
                     .background(Theme.accent.opacity(scheme == .dark ? 0.22 : 0.1), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 VStack(spacing: 4) {
@@ -270,7 +271,7 @@ struct ItemDetail: View {
                         .font(Theme.display(17, .semibold))
                     Text(url.absoluteString)
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.secondaryText)
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
                         .textSelection(.enabled)
@@ -280,7 +281,8 @@ struct ItemDetail: View {
                     Button { NSWorkspace.shared.open(url) } label: {
                         Label("Open in browser", systemImage: "safari")
                     }
-                    .buttonStyle(AccentButtonStyle())
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.accentColor)
                     Button {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(url.absoluteString, forType: .string)

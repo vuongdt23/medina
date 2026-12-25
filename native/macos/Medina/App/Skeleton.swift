@@ -38,20 +38,19 @@ struct SkeletonBlock: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         RoundedRectangle(cornerRadius: radius, style: .continuous)
-            .fill(Theme.hairline(scheme).opacity(scheme == .dark ? 1.4 : 1.1))
+            .fill(Theme.hairline.opacity(scheme == .dark ? 1.4 : 1.1))
             .frame(width: width, height: height)
     }
 }
 
 /// Placeholder course tile matching the catalog grid's proportions.
 struct CourseTileSkeleton: View {
-    @Environment(\.colorScheme) private var scheme
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             SkeletonBlock(height: 0, radius: 12)
                 .frame(maxWidth: .infinity)
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                .overlay(RoundedRectangle(cornerRadius: 12).fill(Theme.hairline(scheme)))
+                .overlay(RoundedRectangle(cornerRadius: 12).fill(Theme.hairline))
             SkeletonBlock(height: 13).frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 30)
             SkeletonBlock(width: 90, height: 10)
         }
@@ -65,7 +64,6 @@ struct CourseTileSkeleton: View {
 struct CourseWorkspaceSkeleton: View {
     let title: String
     let sidebarWidth: CGFloat
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         HStack(spacing: 0) {
@@ -90,16 +88,16 @@ struct CourseWorkspaceSkeleton: View {
             }
             .padding(20)
             .frame(width: sidebarWidth)
-            .background(Theme.card(scheme))
-            Rectangle().fill(Theme.hairline(scheme)).frame(width: 1)
+            .background(Theme.card)
+            Rectangle().fill(Theme.hairline).frame(width: 1)
             ZStack {
-                Color.black
+                Theme.mediaSurface
                 VStack(spacing: 14) {
-                    RoundedRectangle(cornerRadius: 14).fill(.white.opacity(0.07))
+                    RoundedRectangle(cornerRadius: 14).fill(Theme.mediaText.opacity(0.07))
                         .frame(width: 360, height: 202)
                     Text("Opening \(title)…")
                         .font(Theme.body(13, .medium))
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(Theme.mediaText.opacity(0.55))
                 }
             }
         }

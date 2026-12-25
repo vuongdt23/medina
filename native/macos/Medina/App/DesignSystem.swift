@@ -1,68 +1,75 @@
 import SwiftUI
 import AppKit
 
-/// Centralized visual language for Medina: native SF typography, one restrained
-/// amber accent, and warm paper/ink surfaces. Light and dark are first-class.
-enum Theme {
-    // MARK: Atlas palette
-    /// Mineral green is the signature ink: restrained on paper, legible in the player.
-    static let accent = Color(red: 0.27, green: 0.43, blue: 0.32)
-    static func accentText(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 0.72, green: 0.84, blue: 0.70)
-                        : Color(red: 0.20, green: 0.36, blue: 0.25)
-    }
-    /// Mid-tone accent for fills and progress marks; lifted in dark appearance.
-    static func accentColor(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 0.51, green: 0.69, blue: 0.51) : accent
-    }
-    static let actionLabel = Color(red: 0.97, green: 0.96, blue: 0.91)
-    static let accentSoft = Color(red: 0.66, green: 0.75, blue: 0.57)
-    static let done = Color(red: 0.36, green: 0.57, blue: 0.39)
-    static func doneColor(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 0.52, green: 0.71, blue: 0.53) : done
-    }
-    static func doneText(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 0.72, green: 0.85, blue: 0.70)
-                        : Color(red: 0.23, green: 0.43, blue: 0.27)
+/// Centralized visual language for Medina: native typography, a mineral-green
+/// accent, semantic AppKit surfaces, and explicit light/dark asset colors.
+enum ColorThemePreset: String, CaseIterable, Identifiable {
+    case forest
+    case amber
+    case plum
+    case teal
+
+    static let storageKey = "medinaColorTheme"
+    static var selected: ColorThemePreset {
+        ColorThemePreset(rawValue: UserDefaults.standard.string(forKey: storageKey) ?? "") ?? .forest
     }
 
-    // MARK: Paper and ink
-    static func canvas(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 0.085, green: 0.105, blue: 0.09)
-                        : Color(red: 0.949, green: 0.945, blue: 0.91)
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+
+    private var assetPrefix: String {
+        switch self {
+        case .forest: "Medina"
+        case .amber: "Amber"
+        case .plum: "Plum"
+        case .teal: "Teal"
+        }
     }
-    static func card(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 0.125, green: 0.15, blue: 0.13)
-                        : Color(red: 0.985, green: 0.98, blue: 0.95)
-    }
-    static func cardSelected(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 0.17, green: 0.22, blue: 0.18)
-                        : Color(red: 0.89, green: 0.92, blue: 0.86)
-    }
-    static func hairline(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color.white.opacity(0.11) : Color(red: 0.30, green: 0.34, blue: 0.27).opacity(0.15)
-    }
+
+    var accent: Color { Color("\(assetPrefix)Accent") }
+    var accentText: Color { Color("\(assetPrefix)AccentText") }
+    var accentSoft: Color { Color("\(assetPrefix)AccentSoft") }
+    var selection: Color { Color("\(assetPrefix)Selection") }
+    var primaryText: Color { Color("\(assetPrefix)PrimaryText") }
+    var secondaryText: Color { Color("\(assetPrefix)SecondaryText") }
+}
+
+enum Theme {
+    // MARK: Semantic palette
+    /// Named asset colors provide explicit light/dark variants throughout the app.
+    static var accent: Color { ColorThemePreset.selected.accent }
+    static var accentColor: Color { ColorThemePreset.selected.accent }
+    static var accentText: Color { ColorThemePreset.selected.accentText }
+    static var accentSoft: Color { ColorThemePreset.selected.accentSoft }
+    static var primaryText: Color { ColorThemePreset.selected.primaryText }
+    static var secondaryText: Color { ColorThemePreset.selected.secondaryText }
+    static let success = Color("MedinaSuccess")
+    static let done = success
+    static let doneColor = success
+    static let doneText = Color("MedinaSuccessText")
+    static let warning = Color(nsColor: .systemOrange)
+    static let error = Color(nsColor: .systemRed)
+
+    // MARK: Semantic surfaces
+    /// AppKit system colors resolve against the current macOS appearance.
+    static let canvas = Color(nsColor: .windowBackgroundColor)
+    static let card = Color(nsColor: .controlBackgroundColor)
+    static var cardSelected: Color { ColorThemePreset.selected.selection }
+    static let hairline = Color(nsColor: .separatorColor)
+
+    // Media controls sit over a deliberately dark video/artwork surface.
+    static let mediaSurface = Color.black
+    static let mediaText = Color.white
+    static let mediaSecondary = Color.white.opacity(0.72)
 
     // MARK: Typography
-    /// Editorial serif headlines, Inter for supporting text, and monospaced field labels.
+    /// System typography for headings, body copy, and controls.
     static func display(_ size: CGFloat, _ weight: Font.Weight = .bold) -> Font {
-        .system(size: size, weight: weight, design: .serif)
+        .system(size: size, weight: weight, design: .default)
     }
     static func body(_ size: CGFloat, _ weight: Font.Weight = .regular,
-                     relativeTo textStyle: Font.TextStyle = .body) -> Font {
-        let face: String
-        switch weight {
-        case .ultraLight, .thin: face = "Inter-Thin"
-        case .light: face = "Inter-Light"
-        case .regular: face = "Inter-Regular"
-        case .medium: face = "Inter-Medium"
-        case .semibold: face = "Inter-SemiBold"
-        case .bold: face = "Inter-Bold"
-        case .heavy: face = "Inter-ExtraBold"
-        case .black: face = "Inter-Black"
-        default: face = "Inter-Regular"
-        }
-        return .custom(face, size: size, relativeTo: textStyle)
+                     relativeTo _: Font.TextStyle = .body) -> Font {
+        .system(size: size, weight: weight, design: .default)
     }
     static func label(_ size: CGFloat = 10) -> Font {
         .system(size: size, weight: .semibold, design: .monospaced)
@@ -142,53 +149,56 @@ struct ProgressRing: View {
     var size: CGFloat = 34
     var lineWidth: CGFloat = 3.5
     var showsLabel = true
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var complete: Bool { fraction >= 0.999 }
+    private var ringColor: Color { complete ? Theme.doneColor : Theme.accentColor }
+
+    @ViewBuilder private var centerLabel: some View {
+        if showsLabel {
+            if complete {
+                Image(systemName: "checkmark")
+                    .font(.system(size: size * 0.4, weight: .bold))
+                    .foregroundColor(Theme.doneText)
+            } else if fraction > 0 {
+                Text("\(Int(fraction * 100))")
+                    .font(Theme.display(size * 0.32, .bold))
+                    .foregroundColor(Theme.secondaryText)
+                    .monospacedDigit()
+            }
+        }
+    }
 
     var body: some View {
         ZStack {
-            Circle()
-                .stroke(Theme.hairline(scheme), lineWidth: lineWidth)
-            Circle()
-                .trim(from: 0, to: max(0.001, fraction))
-                .stroke(
-                    complete ? Theme.doneColor(scheme) : Theme.accentColor(scheme),
-                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
-                )
-                .rotationEffect(.degrees(-90))
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: fraction)
-            if showsLabel {
-                if complete {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: size * 0.4, weight: .bold))
-                        .foregroundStyle(Theme.doneText(scheme))
-                } else if fraction > 0 {
-                    Text("\(Int(fraction * 100))")
-                        .font(Theme.display(size * 0.32, .bold))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-            }
+            Circle().stroke(Theme.hairline, lineWidth: lineWidth)
+            progressStroke
+            centerLabel
         }
         .frame(width: size, height: size)
         .accessibilityLabel(complete ? "Completed" : "\(Int(fraction * 100)) percent complete")
+    }
+
+    private var progressStroke: some View {
+        Circle()
+            .trim(from: 0, to: max(0.001, fraction))
+            .stroke(ringColor, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+            .rotationEffect(.degrees(-90))
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: fraction)
     }
 }
 
 /// A slim horizontal progress bar for compact rows.
 struct ProgressBar: View {
     var fraction: Double
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(Theme.hairline(scheme))
+                Capsule().fill(Theme.hairline)
                 Capsule()
-                    .fill(fraction >= 0.999 ? Theme.doneColor(scheme) : Theme.accentColor(scheme))
+                    .fill(fraction >= 0.999 ? Theme.doneColor : Theme.accentColor)
                     .frame(width: max(0, geo.size.width * min(1, fraction)))
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.4), value: fraction)
             }
@@ -210,8 +220,8 @@ struct Chip: View {
         self.tint = tint
     }
 
-    private var ink: Color { tint ?? Theme.accentText(scheme) }
-    private var wash: Color { (tint ?? Theme.accentColor(scheme)).opacity(scheme == .dark ? 0.22 : 0.13) }
+    private var ink: Color { tint ?? Theme.accentText }
+    private var wash: Color { (tint ?? Theme.accentColor).opacity(scheme == .dark ? 0.22 : 0.13) }
 
     var body: some View {
         HStack(spacing: 4) {
@@ -256,7 +266,6 @@ struct DisclosureChevron: View {
 struct SegmentedProgressBar: View {
     /// (weight, fraction, isComplete) per section, in order.
     let segments: [(weight: Int, fraction: Double, isComplete: Bool)]
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         GeometryReader { geo in
@@ -267,9 +276,9 @@ struct SegmentedProgressBar: View {
                 ForEach(Array(segments.enumerated()), id: \.offset) { _, seg in
                     let width = available * CGFloat(max(1, seg.weight)) / CGFloat(totalWeight)
                     ZStack(alignment: .leading) {
-                        Capsule().fill(Theme.hairline(scheme))
+                        Capsule().fill(Theme.hairline)
                         Capsule()
-                            .fill(seg.isComplete ? Theme.doneColor(scheme) : Theme.accentColor(scheme))
+                            .fill(seg.isComplete ? Theme.doneColor : Theme.accentColor)
                             .frame(width: max(0, width * CGFloat(min(1, seg.fraction))))
                             .animation(.easeInOut(duration: 0.35), value: seg.fraction)
                     }
@@ -333,59 +342,20 @@ struct FileTypeIcon: View {
     ]
 }
 
-/// The primary call-to-action: a filled accent capsule with a soft lift on
-/// hover and a gentle press. Used for Resume / Play / Start actions.
-struct AccentButtonStyle: ButtonStyle {
-    var large = false
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        AccentButtonBody(configuration: configuration, large: large, scheme: scheme, isEnabled: isEnabled)
-    }
-
-    private struct AccentButtonBody: View {
-        let configuration: Configuration
-        let large: Bool
-        let scheme: ColorScheme
-        let isEnabled: Bool
-        @State private var hovering = false
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-        var body: some View {
-            configuration.label
-                .font(Theme.body(large ? 14 : 12, .semibold))
-                .foregroundStyle(scheme == .dark ? Color(red: 0.06, green: 0.09, blue: 0.07) : Theme.actionLabel)
-                .padding(.horizontal, large ? 20 : 13)
-                .frame(height: large ? 40 : 30)
-                .background {
-                    Capsule().fill(Theme.accentColor(scheme).opacity(isEnabled ? 1 : 0.4))
-                        .brightness(hovering ? 0.05 : 0)
-                }
-                .overlay(Capsule().strokeBorder(.white.opacity(scheme == .dark ? 0.12 : 0.18)))
-                .shadow(color: Theme.accent.opacity(hovering ? 0.38 : 0.22), radius: hovering ? 10 : 5, y: 2)
-                .scaleEffect(configuration.isPressed ? 0.97 : 1)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovering)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: configuration.isPressed)
-                .contentShape(Capsule())
-                .onHover { hovering = $0 }
-        }
-    }
-}
-
 /// A frosted circular play affordance laid over artwork.
 struct ArtworkPlayBadge: View {
     var size: CGFloat = 48
     var body: some View {
         Image(systemName: "play.fill")
             .font(.system(size: size * 0.36, weight: .bold))
-            .foregroundStyle(.white)
+            .foregroundStyle(Theme.mediaText)
             .offset(x: size * 0.03)
             .frame(width: size, height: size)
             .background(.ultraThinMaterial.opacity(0.9), in: Circle())
-            .background(.black.opacity(0.25), in: Circle())
-            .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1))
-            .shadow(color: .black.opacity(0.3), radius: 10, y: 3)
+            .background(Theme.mediaSurface.opacity(0.25), in: Circle())
+            .overlay(Circle().strokeBorder(Theme.mediaText.opacity(0.35), lineWidth: 1))
+            .shadow(color: Theme.mediaSurface.opacity(0.3), radius: 10, y: 3)
+            // This badge is rendered over dark artwork, not as app chrome.
             .environment(\.colorScheme, .dark)
             .accessibilityHidden(true)
     }
@@ -393,13 +363,12 @@ struct ArtworkPlayBadge: View {
 
 /// A hairline divider with a wider invisible hit area for column resizing.
 struct ResizeGrip: View {
-    @Environment(\.colorScheme) private var scheme
     @State private var hovering = false
     var body: some View {
         ZStack {
             Color.clear.frame(width: 6)
             Rectangle()
-                .fill(hovering ? Theme.accentColor(scheme).opacity(0.55) : Theme.hairline(scheme))
+                .fill(hovering ? Theme.accentColor.opacity(0.55) : Theme.hairline)
                 .frame(width: hovering ? 2 : 1)
         }
         .frame(width: 6)

@@ -36,3 +36,26 @@ targets:
         MACOSX_DEPLOYMENT_TARGET: "15.0"
         SWIFT_VERSION: "6.0"
         ENABLE_HARDENED_RUNTIME: YES
+  MedinaUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - path: MedinaUITests
+    dependencies:
+      - target: Medina
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.medina.native.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Medina
+        SWIFT_VERSION: "6.0"
+
+schemes:
+  Medina:
+    build:
+      targets:
+        Medina: all
+        MedinaUITests: [test]
+    test:
+      targets:
+        - MedinaUITests

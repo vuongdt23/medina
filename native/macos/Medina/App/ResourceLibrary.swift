@@ -185,31 +185,16 @@ struct ResourceLibrary: View {
     }
 
     private var filterBar: some View {
-        FlowLayout(spacing: 6, lineSpacing: 6) {
-                ForEach(ResourceKind.allCases) { candidate in
-                    let n = count(for: candidate)
-                    if candidate == .all || n > 0 {
-                        Button { withAnimation(.easeOut(duration: 0.15)) { kind = candidate } } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: candidate.symbol).font(.system(size: 10, weight: .semibold))
-                                Text(candidate.title).font(Theme.body(11.5, .medium))
-                                Text("\(n)").font(Theme.label(9)).monospacedDigit().opacity(0.7)
-                            }
-                            .padding(.horizontal, 10)
-                            .frame(height: 26)
-                            .foregroundStyle(kind == candidate ? Theme.actionLabel : .secondary)
-                            .background(kind == candidate ? AnyShapeStyle(Theme.accentColor(scheme)) : AnyShapeStyle(Theme.card(scheme)),
-                                        in: Capsule())
-                            .overlay(Capsule().strokeBorder(kind == candidate ? .clear : Theme.hairline(scheme)))
-                            .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("\(candidate.title), \(n) files")
-                        .accessibilityAddTraits(kind == candidate ? .isSelected : [])
-                    }
-                }
+        Picker("File type", selection: $kind) {
+            ForEach(ResourceKind.allCases.filter {
+                $0 == .all || $0 == kind || count(for: $0) > 0
+            }) { candidate in
+                Text("\(candidate.title) · \(count(for: candidate))")
+                    .tag(candidate)
+            }
         }
-        .padding(.horizontal, 2)
+        .pickerStyle(.menu)
+        .help("Filter resources by file type")
     }
 
     private func scopeChip(_ section: ResourceSection) -> some View {
@@ -220,10 +205,10 @@ struct ResourceLibrary: View {
                 Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
                     .frame(width: 18, height: 18).contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.borderless)
             .accessibilityLabel("Show resources from all sections")
         }
-        .foregroundStyle(Theme.accentText(scheme))
+        .foregroundStyle(Theme.accentText)
         .padding(.leading, 10).padding(.trailing, 4)
         .frame(height: 26)
         .background(Theme.accent.opacity(scheme == .dark ? 0.22 : 0.1), in: Capsule())
@@ -233,7 +218,7 @@ struct ResourceLibrary: View {
         VStack(spacing: 8) {
             Image(systemName: symbol).font(.system(size: 22)).foregroundStyle(.tertiary)
             Text(title).font(Theme.body(13, .semibold))
-            Text(message).font(Theme.body(12)).foregroundStyle(.secondary)
+            Text(message).font(Theme.body(12)).foregroundStyle(Theme.secondaryText)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 32)
@@ -282,7 +267,7 @@ private struct ResourceSectionCard: View {
                     HStack(spacing: 6) {
                         Text(isCurrent ? "NOW PLAYING · \(section.label)" : section.label)
                             .font(.system(size: 9.5, weight: .bold)).tracking(1.1)
-                            .foregroundStyle(isCurrent ? Theme.accentText(scheme) : .secondary)
+                            .foregroundStyle(isCurrent ? Theme.accentText : Theme.secondaryText)
                     }
                     Text(section.title)
                         .font(Theme.display(14.5, .semibold))
@@ -300,10 +285,7 @@ private struct ResourceSectionCard: View {
                         if zipping != nil { ProgressView().controlSize(.small) }
                         else { Image(systemName: "ellipsis.circle").font(.system(size: 13)) }
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.secondaryText)
                     .help("Folder downloads")
                     .accessibilityLabel("Download folders from \(section.title)")
                 }
@@ -333,10 +315,10 @@ private struct ResourceSectionCard: View {
             .padding(.horizontal, 4)
             .padding(.bottom, 5)
         }
-        .background(Theme.card(scheme), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(isCurrent ? Theme.accentColor(scheme).opacity(0.45) : Theme.hairline(scheme))
+                .strokeBorder(isCurrent ? Theme.accentColor.opacity(0.45) : Theme.hairline)
         )
         .id(section.id)
     }
@@ -353,11 +335,11 @@ private struct ResourceSectionCard: View {
                 DisclosureChevron(isOpen: open, size: 9)
                 Image(systemName: open ? "folder.fill" : "folder")
                     .font(.system(size: 11))
-                    .foregroundStyle(Theme.accentText(scheme))
+                    .foregroundStyle(Theme.accentText)
                     .frame(width: 15)
                 Text(shown)
                     .font(Theme.body(12, .medium))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Theme.primaryText)
                     .lineLimit(1)
                     .truncationMode(.head)
                 Spacer(minLength: 4)
@@ -419,12 +401,12 @@ struct ResourceEntryRow: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(entry.node.title)
                             .font(Theme.body(12.5, isSelected ? .semibold : .regular))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Theme.primaryText)
                             .lineLimit(2)
                         if !detail.isEmpty {
                             Text(detail)
                                 .font(Theme.body(10.5))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.secondaryText)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
@@ -443,8 +425,8 @@ struct ResourceEntryRow: View {
                     if downloading { ProgressView().controlSize(.small) }
                     else { Image(systemName: "arrow.down.to.line").font(.system(size: 12)) }
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .buttonStyle(.borderless)
+                .foregroundStyle(Theme.secondaryText)
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
                 .disabled(downloading || model.currentClient == nil)
@@ -453,7 +435,7 @@ struct ResourceEntryRow: View {
             } else if isSelected {
                 Image(systemName: "eye.fill")
                     .font(.system(size: 10))
-                    .foregroundStyle(Theme.accentText(scheme))
+                    .foregroundStyle(Theme.accentText)
                     .frame(width: 28, height: 28)
                     .accessibilityHidden(true)
             }
@@ -462,7 +444,7 @@ struct ResourceEntryRow: View {
         .padding(.horizontal, 8)
         .background(
             isSelected ? Theme.accent.opacity(scheme == .dark ? 0.24 : 0.12)
-                       : (hovering ? Theme.cardSelected(scheme).opacity(0.6) : .clear),
+                       : (hovering ? Theme.cardSelected.opacity(0.6) : .clear),
             in: RoundedRectangle(cornerRadius: 8, style: .continuous)
         )
         .onHover { hovering = $0 }
@@ -479,31 +461,3 @@ struct ResourceEntryRow: View {
 }
 
 /// Wraps children onto new lines, left-aligned — used for filter chips.
-struct FlowLayout: Layout {
-    var spacing: CGFloat = 6
-    var lineSpacing: CGFloat = 6
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? .infinity
-        var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0, maxX: CGFloat = 0
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > width { x = 0; y += lineHeight + lineSpacing; lineHeight = 0 }
-            x += size.width + spacing
-            maxX = max(maxX, x - spacing)
-            lineHeight = max(lineHeight, size.height)
-        }
-        return CGSize(width: proposal.width ?? maxX, height: y + lineHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, lineHeight: CGFloat = 0
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + size.width > bounds.maxX { x = bounds.minX; y += lineHeight + lineSpacing; lineHeight = 0 }
-            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            lineHeight = max(lineHeight, size.height)
-        }
-    }
-}

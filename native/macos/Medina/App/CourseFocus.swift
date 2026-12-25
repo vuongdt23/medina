@@ -7,7 +7,6 @@ import MedinaPlayback
 /// resizing. The libmpv player remains model-owned.
 struct CourseFocus: View {
     @Bindable var model: LibraryModel
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("workspaceSidebarWidth") private var preferredSidebarWidth = 360.0
     @AppStorage("workspaceFocusMode") private var focusMode = false
@@ -30,8 +29,6 @@ struct CourseFocus: View {
     var body: some View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
-                topBar
-                Theme.hairline(scheme).frame(height: 1)
                 if let tree = model.tree, tree.id == model.selectedCourseID {
                     workspace(tree: tree, size: geometry.size)
                 } else if let loadingID = model.treeLoadingCourseID,
@@ -54,9 +51,54 @@ struct CourseFocus: View {
                 layout = next
             }
         }
-        .background(Theme.canvas(scheme))
+        .toolbar {
+            ToolbarItemGroup(placement: .navigation) {
+                Button {
+                    if layout == .compact { compactContentOpen.toggle() }
+                    else { focusMode.toggle() }
+                } label: {
+                    Image(systemName: sidebarVisible ? "sidebar.left" : "sidebar.right")
+                }
+                .keyboardShortcut("s", modifiers: [.command, .control])
+                .help(sidebarVisible ? "Hide course content" : "Show course content")
+                .accessibilityLabel(sidebarVisible ? "Hide course content" : "Show course content")
+                .accessibilityValue(layout == .compact
+                                    ? (compactContentOpen ? "Open" : "Closed")
+                                    : (focusMode ? "Focus mode" : "Sidebar visible"))
+
+                Button { model.backToLibrary() } label: {
+                    Label("Library", systemImage: "chevron.left")
+                }
+                .keyboardShortcut("[", modifiers: .command)
+                .help("Back to Library (⌘[)")
+                .accessibilityLabel("Back to Library")
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
+                if let playing = model.lessonQueue?.current, model.selectedItemID != playing.id {
+                    Button { model.selectItem(id: playing.id) } label: {
+                        Image(systemName: "play.rectangle")
+                    }
+                    .help("Return to playing lesson")
+                    .accessibilityLabel("Return to playing lesson: \(playing.title)")
+                }
+
+                Button {
+                    if layout == .compact { compactContentOpen = true }
+                    else { focusMode = false }
+                    focusSearchRequest += 1
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                }
+                .keyboardShortcut("f", modifiers: .command)
+                .help("Search course lessons (⌘F)")
+                .accessibilityLabel("Search course lessons")
+
+                SettingsLink { Label("Settings", systemImage: "gearshape") }
+                    .help("Open Medina settings")
+            }
+        }
+        .background(Theme.canvas)
         .font(Theme.body(13))
-        .preferredColorScheme(focusMode && layout != .compact ? .dark : nil)
         .onChange(of: model.itemSelectionRevision) { _, _ in compactContentOpen = false }
         .overlay {
             if let celebration {
@@ -117,93 +159,6 @@ struct CourseFocus: View {
         }
     }
 
-    private var topBar: some View {
-        HStack(spacing: 10) {
-            Button {
-                if layout == .compact { compactContentOpen.toggle() }
-                else { focusMode.toggle() }
-            } label: {
-                Image(systemName: sidebarVisible ? "sidebar.left" : "sidebar.right")
-                    .font(.system(size: 13))
-                    .frame(width: 34, height: 34)
-                    .contentShape(Rectangle())
-            }
-            .keyboardShortcut("s", modifiers: [.command, .control])
-            .help(sidebarVisible ? "Hide course content" : "Show course content")
-            .accessibilityLabel(sidebarVisible ? "Hide course content" : "Show course content")
-            .accessibilityValue(layout == .compact
-                                ? (compactContentOpen ? "Open" : "Closed")
-                                : (focusMode ? "Focus mode" : "Sidebar visible"))
-
-            Button { model.backToLibrary() } label: {
-                Label {
-                    Text("Library").font(Theme.body(12, .medium))
-                } icon: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .labelStyle(.titleAndIcon)
-                .frame(minWidth: 32, minHeight: 34)
-                .contentShape(Rectangle())
-            }
-            .keyboardShortcut("[", modifiers: .command)
-            .help("Back to Library (⌘[)")
-            .accessibilityLabel("Back to Library")
-
-            Image(systemName: "chevron.right")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
-
-            Text(model.tree.map { CourseName.clean($0.title) } ?? "Loading…")
-                .font(Theme.display(16, .medium))
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .help(model.tree?.originalName ?? model.tree?.title ?? "")
-                .accessibilityAddTraits(.isHeader)
-
-            if let playing = model.lessonQueue?.current,
-               model.selectedItemID != playing.id {
-                Button { model.selectItem(id: playing.id) } label: {
-                    Image(systemName: "play.rectangle")
-                        .font(.system(size: 14))
-                        .frame(width: 34, height: 34)
-                        .contentShape(Rectangle())
-                }
-                .help("Return to playing lesson")
-                .accessibilityLabel("Return to playing lesson: \(playing.title)")
-            }
-
-            Button {
-                if layout == .compact { compactContentOpen = true }
-                else { focusMode = false }
-                focusSearchRequest += 1
-            } label: {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 13))
-                    .frame(width: 34, height: 34)
-                    .contentShape(Rectangle())
-            }
-            .keyboardShortcut("f", modifiers: .command)
-            .help("Search course lessons (⌘F)")
-            .accessibilityLabel("Search course lessons")
-
-            SettingsLink {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 13))
-                    .frame(width: 34, height: 34)
-                    .contentShape(Rectangle())
-            }
-            .help("Open Medina settings")
-            .accessibilityLabel("Settings")
-        }
-        .buttonStyle(.borderless)
-        .tint(Theme.accentColor(scheme))
-        .padding(.horizontal, 12)
-        .frame(height: 52)
-        .background(Theme.canvas(scheme))
-    }
-
     private func workspace(tree: TreeNode, size: CGSize) -> some View {
         let sidebarWidth = layout.sidebarWidth(preferred: preferredSidebarWidth, available: size.width)
         let inlineSidebar = sidebarVisible && layout != .compact
@@ -246,7 +201,7 @@ struct CourseFocus: View {
                     .id(asset.id)
                     .frame(width: previewWidth)
                     .frame(maxHeight: .infinity)
-                    .background(Theme.canvas(scheme))
+                    .background(Theme.canvas)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                     .accessibilityIdentifier("course.resource-inspector")
                 }
@@ -259,7 +214,7 @@ struct CourseFocus: View {
             // In compact mode navigation is a temporary drawer; choosing a
             // resource closes it so the preview/player split gets the whole stage.
             if layout == .compact && sidebarVisible && size.width >= 600 {
-                Color.black.opacity(0.25)
+                Theme.mediaSurface.opacity(0.25)
                     .onTapGesture { compactContentOpen = false }
                     .accessibilityLabel("Dismiss course content")
             }
@@ -275,7 +230,7 @@ struct CourseFocus: View {
             }
             .frame(width: sidebarWidth + (layout == .compact ? 0 : 6))
             .frame(maxHeight: .infinity)
-            .background(Theme.canvas(scheme))
+            .background(Theme.canvas)
             .offset(x: sidebarVisible ? 0 : -sidebarWidth - 6)
             .opacity(sidebarVisible ? 1 : 0)
             .allowsHitTesting(sidebarVisible)
@@ -363,7 +318,7 @@ struct CourseFocus: View {
                 onPlay: { model.playLesson($0) }
             )
         } else {
-            Color.black
+            Theme.mediaSurface
         }
     }
 
@@ -385,7 +340,6 @@ private struct CourseStagePoster: View {
     let short: Bool
     let onPlay: (TreeNode) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var artworkHovering = false
 
     private var title: String { CourseName.clean(tree.title) }
     private var lessons: [TreeNode] { CourseTree.lessons(in: tree) }
@@ -410,7 +364,7 @@ private struct CourseStagePoster: View {
 
     var body: some View {
         // Overlays keep fill-mode artwork from proposing a size wider than the stage.
-        Color.black
+        Theme.mediaSurface
             .overlay { backdrop }
             .overlay {
                 VStack(spacing: short ? 14 : 22) {
@@ -423,13 +377,14 @@ private struct CourseStagePoster: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
+        // The poster is a black media surface, independent of the window appearance.
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .contain)
     }
 
     private var backdrop: some View {
         ZStack {
-            Color.black
+            Theme.mediaSurface
             LinearGradient(colors: Theme.coverGradients[Theme.coverIndex(for: course?.title ?? tree.title)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
                 .opacity(0.55)
@@ -438,7 +393,7 @@ private struct CourseStagePoster: View {
                 .blur(radius: 60)
                 .opacity(0.55)
                 .clipped()
-            RadialGradient(colors: [.clear, .black.opacity(0.72)], center: .center,
+            RadialGradient(colors: [.clear, Theme.mediaSurface.opacity(0.72)], center: .center,
                            startRadius: 80, endRadius: 700)
         }
         .allowsHitTesting(false)
@@ -456,20 +411,17 @@ private struct CourseStagePoster: View {
                         AtlasContourLines(seed: course?.title ?? tree.title, opacity: 0.22)
                         Text(CourseName.monogram(tree.title))
                             .font(Theme.display(54, .medium))
-                            .foregroundStyle(.white.opacity(0.9))
+                            .foregroundStyle(Theme.mediaText.opacity(0.9))
                         ServerThumbnail(path: course?.thumbnailUrl, client: client)
                     }
                 }
-                .overlay { Color.black.opacity(artworkHovering ? 0.28 : 0.14) }
-                .overlay { ArtworkPlayBadge(size: short ? 48 : 60).scaleEffect(artworkHovering ? 1.07 : 1) }
+                .overlay { Theme.mediaSurface.opacity(0.14) }
+                .overlay { ArtworkPlayBadge(size: short ? 48 : 60) }
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.14)))
-                .shadow(color: .black.opacity(0.5), radius: 30, y: 14)
-                .scaleEffect(artworkHovering ? 1.015 : 1)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: artworkHovering)
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.mediaText.opacity(0.14)))
+                .shadow(color: Theme.mediaSurface.opacity(0.5), radius: 30, y: 14)
         }
         .buttonStyle(.plain)
-        .onHover { artworkHovering = $0 }
         .disabled(target == nil)
         .accessibilityLabel(target.map { "\(actionTitle): \($0.title)" } ?? "No lessons available")
     }
@@ -483,25 +435,27 @@ private struct CourseStagePoster: View {
             if let target {
                 Text(target.title)
                     .font(Theme.display(short ? 20 : 26, .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.mediaText)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                 Text(metaLine(for: target))
                     .font(Theme.body(12.5))
-                    .foregroundStyle(.white.opacity(0.62))
+                    .foregroundStyle(Theme.mediaText.opacity(0.62))
                     .monospacedDigit()
                     .lineLimit(1)
                 Button { onPlay(target) } label: {
                     Label(actionTitle, systemImage: courseComplete ? "arrow.counterclockwise" : "play.fill")
                 }
-                .buttonStyle(AccentButtonStyle(large: true))
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .tint(Theme.accentColor)
                 .keyboardShortcut(.defaultAction)
                 .help("\(actionTitle) (Return)")
                 .padding(.top, short ? 4 : 10)
             } else {
                 Text("This course has no playable lessons yet.")
                     .font(Theme.body(14))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(Theme.mediaText.opacity(0.7))
             }
             if !short, let courseProgress, courseProgress.totalCount > 0 {
                 VStack(spacing: 6) {
@@ -509,7 +463,7 @@ private struct CourseStagePoster: View {
                         .frame(width: 220)
                     Text("\(courseProgress.completedCount) of \(courseProgress.totalCount) lessons complete")
                         .font(Theme.body(11))
-                        .foregroundStyle(.white.opacity(0.5))
+                        .foregroundStyle(Theme.mediaText.opacity(0.5))
                         .monospacedDigit()
                 }
                 .padding(.top, 14)

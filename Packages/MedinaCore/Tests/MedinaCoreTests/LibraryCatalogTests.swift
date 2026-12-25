@@ -41,6 +41,50 @@ final class LibraryCatalogTests: XCTestCase {
         )
     }
 
+    func testDescendingTitleSortUsesCleanedNaturalNamesAndStableTies() {
+        let courses = [
+            Course(id: "one", title: "course 1"),
+            Course(id: "ten", title: "Course 10"),
+            Course(id: "two", title: "[FreeCourseSite.com] Udemy - Course 2"),
+        ]
+
+        XCTAssertEqual(
+            LibraryCatalog.courses(courses, filter: .all, sort: .titleDescending).map(\.id),
+            ["ten", "two", "one"]
+        )
+    }
+
+    func testRecentlyWatchedSortUsesRecentOrderAndPreservesUnrankedLibraryOrder() {
+        let courses = [
+            Course(id: "unseen-a", title: "Unseen A"),
+            Course(id: "second", title: "Second"),
+            Course(id: "unseen-b", title: "Unseen B"),
+            Course(id: "first", title: "First"),
+        ]
+
+        XCTAssertEqual(
+            LibraryCatalog.courses(
+                courses, filter: .all, sort: .recentlyWatched,
+                recentCourseOrder: ["first", "second", "first"]
+            ).map(\.id),
+            ["first", "second", "unseen-a", "unseen-b"]
+        )
+    }
+
+    func testProgressAscendingSortUsesTitleAsTieBreaker() {
+        let courses = [
+            Course(id: "high", title: "High", progress: CourseProgressSummary(completedCount: 3, totalCount: 4)),
+            Course(id: "b", title: "Course 2", progress: CourseProgressSummary(completedCount: 1, totalCount: 4)),
+            Course(id: "a", title: "Course 2", progress: CourseProgressSummary(completedCount: 1, totalCount: 4)),
+            Course(id: "zero", title: "Zero", progress: CourseProgressSummary()),
+        ]
+
+        XCTAssertEqual(
+            LibraryCatalog.courses(courses, filter: .all, sort: .progressAscending).map(\.id),
+            ["zero", "a", "b", "high"]
+        )
+    }
+
     func testDuplicateTitlesUseIDAsDeterministicTieBreaker() {
         let courses = [
             Course(id: "z-course", title: "Same title"),
